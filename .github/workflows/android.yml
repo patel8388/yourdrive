@@ -39,14 +39,14 @@ jobs:
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: YourDrive-v0.4.0-device-agent-debug
+          name: YourDrive-v0.5.0-device-agent-debug
           path: app/build/outputs/apk/deviceAgent/debug/*.apk
           if-no-files-found: error
       - name: Upload standard APK
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: YourDrive-v0.4.0-standard-debug
+          name: YourDrive-v0.5.0-standard-debug
           path: app/build/outputs/apk/standard/debug/*.apk
           if-no-files-found: error
       - name: Upload test and lint reports
@@ -58,3 +58,38 @@ jobs:
             app/build/reports/
             app/build/test-results/
           if-no-files-found: warn
+  android-interactions:
+    runs-on: ubuntu-latest
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.13'
+      - name: Prepare disposable Android emulator
+        run: |
+          sudo setfacl -m u:"$USER":rw /dev/kvm
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" "emulator" "system-images;android-34;default;x86_64"
+          echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd -n yourdrive -k "system-images;android-34;default;x86_64" --force
+          nohup "$ANDROID_HOME/emulator/emulator" -avd yourdrive -no-window -no-boot-anim -noaudio -no-snapshot -gpu swiftshader_indirect >/tmp/yourdrive-emulator.log 2>&1 </dev/null &
+          timeout 180 adb wait-for-device
+          for i in {1..90}; do
+            if adb shell getprop sys.boot_completed | grep -q 1; then break; fi
+            sleep 2
+          done
+          adb shell getprop sys.boot_completed | grep -q 1
+          adb shell input keyevent 82
+      - name: Exercise actual Android controls using a test-only inbox
+        run: |
+          gradle --no-daemon -PemulatorTest :app:connectedDeviceAgentDebugAndroidTest
+          grep -r 'actualClicksSearchAndVerifiedDraft' app/build/outputs/androidTest-results/
+      - name: Show instrumentation diagnostics on failure
+        if: failure()
+        run: |
+          tail -30 /tmp/yourdrive-emulator.log || true
+          find app/build/outputs/androidTest-results -name '*.xml' -exec head -60 {} \; || true
+          timeout 10 adb logcat -d -s AndroidRuntime TestRunner || true

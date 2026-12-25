@@ -14,11 +14,15 @@ object AgentTargets {
     )
 }
 data class AgentNode(val id:Int,val path:List<Int>,val label:String,val resource:String,
-    val click:Boolean,val edit:Boolean,val scroll:Boolean)
+    val click:Boolean,val edit:Boolean,val scroll:Boolean,val value:String="")
 data class AgentSnapshot(val pkg:String,val stamp:String,val nodes:List<AgentNode>){
-    fun text():String=nodes.joinToString("\n"){n->
-        "${n.id}: ${n.label.take(90)} [${if(n.click)"click " else ""}${if(n.edit)"text " else ""}${if(n.scroll)"scroll" else ""}]"
-    }.take(1650)
+    fun text():String {
+        // Reserve part of the input for composers and bottom actions on long chat screens.
+        val groups=nodes.partition{it.edit||it.click&&AgentProtocol.isOutbound(it)}
+        fun line(n:AgentNode)="${n.id}: ${n.label.take(90)} [${if(n.click)"click " else ""}${if(n.edit)"text " else ""}${if(n.scroll)"scroll" else ""}${n.resource.substringAfterLast('/').take(28)}]"
+        return groups.first.joinToString("\n",transform=::line).take(540)+"\n"+
+            groups.second.joinToString("\n",transform=::line).takeLast(1340)
+    }
 }
 enum class AgentAction { CLICK, TYPE, SCROLL_DOWN, SCROLL_UP, FINISH, STOP }
 data class AgentMove(val action:AgentAction,val id:Int=-1,val text:String="")
@@ -57,17 +61,22 @@ object AgentProtocol {
     private val safeRows=setOf("conversation_row","conversations_row","conversation_list_item","contact_row","contact_row_container","chat_list_item","search_icon","search_button","search_src_text","search_bar")
     fun sensitive(text:String)=protected.containsMatchIn(text)
     fun unsafeTask(text:String)=protected.containsMatchIn(text)||danger.containsMatchIn(text)
-    fun isOutbound(node:AgentNode)=outbound.containsMatchIn(node.label+" "+node.resource)
+    fun isOutbound(node:AgentNode)=outbound.containsMatchIn(node.label+" "+node.resource)||
+        node.label.trim() in setOf("મોકલો","भेजें","भेजो")
+    fun searchField(node:AgentNode)=node.resource.substringAfterLast('/').lowercase().let{
+        it in setOf("search","search_src_text","search_bar","search_input","search_edit_text","search_field","search_box","search_query")||
+            (it.isBlank()&&node.label.lowercase() in setOf("search","search chats","search mail","search messages","શોધો","खोजें"))
+    }
     fun decide(move:AgentMove,node:AgentNode?,drafts:Boolean,send:Boolean):AgentDecision {
         if(move.action==AgentAction.FINISH||move.action==AgentAction.STOP)return AgentDecision.FINISH
         if(node==null)return AgentDecision.DENY
         val info=(node.label+" "+node.resource.replace('_',' ')).trim()
         if(sensitive(info)||danger.containsMatchIn(info))return AgentDecision.DENY
         if(move.action==AgentAction.TYPE&&(sensitive(move.text)||danger.containsMatchIn(move.text)))return AgentDecision.DENY
-        val search=node.resource.lowercase().contains("search")||node.label.lowercase().startsWith("search")
+        val search=searchField(node)
         return when(move.action){
             AgentAction.CLICK->when{
-                !node.click||node.label.isBlank()->AgentDecision.DENY
+                !node.click||(node.label.isBlank()&&node.resource.isBlank())->AgentDecision.DENY
                 isOutbound(node)->if(drafts&&send)AgentDecision.REVIEW else AgentDecision.DENY
                 node.label.lowercase().trim() in safeNav||node.resource.substringAfterLast('/').lowercase() in safeRows->AgentDecision.AUTO
                 else->AgentDecision.REVIEW

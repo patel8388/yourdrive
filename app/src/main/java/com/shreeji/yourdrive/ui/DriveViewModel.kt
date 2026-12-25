@@ -219,16 +219,17 @@ class DriveViewModel(app:Application):AndroidViewModel(app) {
     fun phoneAgentEngine()=if(phoneAgentCloud())provider.label+" · Key "+keySlot else gemma.activeLabel+" (local)"
     fun phoneAgentReady()=if(phoneAgentCloud())hasKey() else localInstalled
     fun startPhoneTask(target:AgentTarget,task:String,drafts:Boolean,send:Boolean,cloudApproved:Boolean):Boolean{
-        if(busy||!DeviceAgent.available||!AgentBridge.state.value.connected||!phoneAgentReady())return false
+        val routine=Routine.parse(task,target)
+        if(busy||!DeviceAgent.available||!AgentBridge.state.value.connected||(routine==null&&!phoneAgentReady()))return false
         if(task.isBlank()||task.length>600||AgentProtocol.unsafeTask(task)){
             info="Task is empty, too long, or involves a protected action.";return false
         }
-        val isCloud=phoneAgentCloud()
+        val isCloud=routine==null&&phoneAgentCloud()
         if(isCloud&&!cloudApproved){info="Cloud screen processing was not authorized.";return false}
         val selected=if(isCloud)Policy.Mode.CLOUD else Policy.Mode.LOCAL
         val config=settings()
         val budget=TaskBudget(10,0)
-        val request=AgentRequest(target,task,drafts,send&&drafts,phoneAgentEngine()){system,input->
+        val request=AgentRequest(target,task,drafts,send&&drafts,if(routine==null)phoneAgentEngine() else "Built-in local",routine){system,input->
             router.complete(selected,isCloud&&cloudApproved,config,system,input,budget).text
         }
         val started=AgentBridge.start(request)

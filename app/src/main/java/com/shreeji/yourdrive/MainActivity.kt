@@ -101,11 +101,70 @@ private fun YourDriveApp(vm:DriveViewModel=viewModel()){
     fun installProfile(profile:LocalModel){
         confirmation=Confirm("Install ${profile.label} locally","Download ${profile.sizeLabel} over HTTPS; ${profile.minFreeBytes/1_000_000} MB free storage recommended for installation. The new model replaces the current one only after SHA-256 verification. Model inference then runs locally.","Download",{vm.installModel(profile)})
     }
+    var chosenApp by remember { mutableStateOf<AgentTarget?>(null) }
+    var drafts by remember { mutableStateOf(true) }
+    var send by remember { mutableStateOf(false) }
+    fun startDeviceTask(task:String){
+        page=Screen.AGENT
+        if(task.length>600){speechError="Shorten the task to 600 characters.";return}
+        val apps=TaskRouting.targets(task)
+        if(apps.size>1){speechError="This session can operate one app. Name just one app.";return}
+        val chosen=apps.singleOrNull()?:chosenApp
+        val pm=context.packageManager
+        if(chosen==null){speechError="Name the app in your command or select it below.";return}
+        val intent=pm.getLaunchIntentForPackage(chosen.pkg)
+        if(intent==null){speechError="Could not find ${chosen.label} on this device.";return}
+        if(TaskRouting.isLaunch(task,chosen)){
+            runCatching{context.startActivity(intent)}.onSuccess{actionStatus="Launch requested for ${chosen.label}."}
+                .onFailure{speechError="Android could not launch ${chosen.label}."}
+            return
+        }
+        if(AgentProtocol.unsafeTask(task)){speechError="This task involves a protected action.";return}
+        val query=TaskRouting.search(task,chosen)
+        val base=when(chosen.pkg){
+            "com.google.android.apps.maps"->"geo:0,0?q="
+            "com.google.android.youtube"->"https://www.youtube.com/results?search_query="
+            "com.android.chrome"->"https://www.google.com/search?q="
+            else->null
+        }
+        if(query!=null&&base!=null){
+            confirmation=Confirm("Search ${chosen.label}?","Send this search to ${chosen.label}\n$query","Search",{
+                val search=Intent(Intent.ACTION_VIEW,Uri.parse(base+Uri.encode(query))).setPackage(chosen.pkg)
+                runCatching{context.startActivity(search)}.onSuccess{actionStatus="Search opened in ${chosen.label}."}
+                    .onFailure{speechError="This version of ${chosen.label} cannot handle the search link."}
+            })
+            return
+        }
+        if(!AgentBridge.state.value.connected){speechError="Enable device controls below, then run this task again.";return}
+        val routine=Routine.parse(task,chosen)
+        if(routine==null&&!vm.phoneAgentReady()){speechError="This task needs a planner. Choose a local model or cloud key in Models.";return}
+        val cloud=routine==null&&vm.phoneAgentCloud()
+        val allowDraft=drafts
+        val allowSend=send&&drafts
+        if(routine?.kind==RoutineKind.CHAT_SEND&&!allowSend){speechError="Enable sending below. You will review the exact message before it goes out.";return}
+        if(routine?.kind==RoutineKind.CHAT_DRAFT&&!allowDraft){speechError="Enable drafts below to enter text.";return}
+        val disclosure=when{
+            routine!=null->"Built-in controls process visible text on this phone. No model or API key required."
+            cloud->"Your task and visible accessible text, including unrelated messages on screen, will go to ${vm.provider.label} at each step."
+            else->"The on-device model will process visible app text. No cloud fallback."
+        }
+        confirmation=Confirm("Run in ${chosen.label}?","$task\n\n$disclosure\n\nUp to 10 steps or 5 minutes. Use Stop anytime. Drafts and sending require approval.","Run task",{
+            stopVoice();speechError=""
+            if(vm.startPhoneTask(chosen,task,allowDraft,allowSend,cloud)){
+                send=false
+                runCatching{context.startActivity(intent)}.onFailure{AgentBridge.stop();speechError="Unable to launch the selected app."}
+            }else speechError="Could not start. Check your controls and model settings."
+        })
+    }
     fun submitRequest(text:String){
         if(vm.busy||text.isBlank())return
-        vm.prompt=text.take(if(page==Screen.AGENT)600 else 12000);vm.consent=false;transcript=vm.prompt;actionStatus="";speechError=""
-        if(page==Screen.AGENT)return
+        vm.prompt=text.trim().take(12000);vm.consent=false;transcript=vm.prompt;actionStatus="";speechError=""
+        val targets=TaskRouting.targets(vm.prompt)
         val command=PhoneCommand.parse(vm.prompt)
+        if(DeviceAgent.available&&(targets.isNotEmpty()||page==Screen.AGENT&&command==null)){
+            startDeviceTask(vm.prompt)
+            return
+        }
         if(command!=null){
             val capability=when(command.kind){
                 PhoneCommand.Kind.APP->Policy.Action.OPEN_APP
@@ -116,6 +175,11 @@ private fun YourDriveApp(vm:DriveViewModel=viewModel()){
             confirmation=Confirm("Review phone action",command.description(),"Open",{
                 actionStatus=PhoneActions.open(context,command)
             });return
+        }
+        if(TaskRouting.looksLikeTask(vm.prompt)&&(!DeviceAgent.available||vm.prompt.startsWith("open ",true))&&
+            (targets.isNotEmpty()||vm.prompt.startsWith("open ",true))){
+            speechError=if(DeviceAgent.available)"Choose a supported app in Agent." else "Standard edition has no phone controls. Install YourDrive Device Agent for in-app tasks."
+            return
         }
         when(vm.mode){
             Policy.Mode.LOCAL -> if(vm.localInstalled)vm.runTask()else{
@@ -189,8 +253,8 @@ private fun YourDriveApp(vm:DriveViewModel=viewModel()){
             verticalArrangement=Arrangement.spacedBy(14.dp)){
             Row(verticalAlignment=Alignment.CenterVertically, horizontalArrangement=Arrangement.spacedBy(12.dp)){
                 Image(painterResource(R.drawable.ic_yourdrive),contentDescription="YourDrive logo",modifier=Modifier.size(48.dp))
-                Column(Modifier.weight(1f)){Text("YourDrive AI",fontSize=23.sp,fontWeight=FontWeight.Bold)
-                    Text("Your phone. Your AI. Your control.",fontSize=12.sp,color=Muted)}
+                Column(Modifier.weight(1f)){Text(if(DeviceAgent.available)"YourDrive Agent" else "YourDrive Standard",fontSize=21.sp,fontWeight=FontWeight.Bold)
+                    Text(if(DeviceAgent.available)"Phone controls" else "Voice and text only",fontSize=12.sp,color=Muted)}
                 Pill(vm.mode.name.lowercase().replaceFirstChar{it.uppercase()})
             }
             if(vm.busy&&!agentState.running){
@@ -204,9 +268,50 @@ private fun YourDriveApp(vm:DriveViewModel=viewModel()){
             if(speechError.isNotBlank())Text(speechError,color=MaterialTheme.colorScheme.error,fontSize=13.sp)
             when(page){
                 Screen.AGENT->{
-                    Text("Phone agent",style=MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.SemiBold)
-                    Text("Give a task. YourDrive opens the app, reads visible controls and performs bounded steps.",color=Muted,fontSize=13.sp)
-                    Pill(if(agentState.connected)"Controls connected" else "Controls not enabled")
+                    val inferred=TaskRouting.targets(vm.prompt).singleOrNull()
+                    val target=inferred?:chosenApp
+                    val builtIn=target?.let{Routine.parse(vm.prompt,it)!=null||TaskRouting.isLaunch(vm.prompt,it)}==true
+                    var appMenu by remember{mutableStateOf(false)}
+                    Text(if(listening)"Listening…" else if(agentState.running)agentState.stage else "What should I do?",style=MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.SemiBold)
+                    if(actionStatus.isNotBlank())Text(actionStatus,color=Mint)
+                    if(agentState.running||agentState.result.isNotBlank())Section("Latest task"){
+                        if(agentState.result.isNotBlank()){
+                            Text(agentState.result)
+                            TextButton(onClick={speak(agentState.result)}){Text("Read result aloud")}
+                        }
+                        if(agentState.running)Button(onClick={AgentBridge.stop()}){Text("Stop task")}
+                        agentState.events.takeLast(4).forEach{Text(it,color=Muted,fontSize=12.sp)}
+                    }
+                    Section("Phone task"){
+                        Button(onClick={
+                            if(listening)stopVoice()
+                            else if(localSpeech.available()){
+                                if(ContextCompat.checkSelfPermission(context,Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED)startLocalVoice()
+                                else microphone.launch(Manifest.permission.RECORD_AUDIO)
+                            }else confirmation=Confirm("Android speech provider","On-device speech is unavailable; external Android voice provider may use the internet.","Use provider",::launchVoice)
+                        },enabled=!vm.busy,modifier=Modifier.fillMaxWidth().height(52.dp)){Text(if(listening)"Stop listening" else "Speak task")}
+                        if(listening)Text(transcript,color=Mint)
+                        OutlinedTextField(vm.prompt,{vm.prompt=it.take(600);speechError="";actionStatus=""},Modifier.fillMaxWidth(),
+                            label={Text("Command")},placeholder={Text("Read the latest message from Asha on WhatsApp")},minLines=2,enabled=!vm.busy&&!listening)
+                        Button(onClick={submitRequest(vm.prompt)},enabled=!vm.busy&&!listening&&vm.prompt.isNotBlank(),modifier=Modifier.fillMaxWidth().height(52.dp)){
+                            Text("Run task"+(target?.let{" · ${it.label}"}?:""))
+                        }
+                        Text(if(builtIn)"Built-in task · no model needed" else if(vm.phoneAgentReady())vm.phoneAgentEngine() else "Open apps and run built-in tasks without a model",color=Mint,fontSize=13.sp)
+                        Box{
+                            OutlinedButton(onClick={appMenu=true},enabled=!vm.busy){Text(inferred?.let{"Detected · ${it.label}"}?:chosenApp?.label?:"Select app if unnamed")}
+                            DropdownMenu(appMenu,{appMenu=false},modifier=Modifier.heightIn(max=380.dp)){
+                                DropdownMenuItem(text={Text("Auto-detect")},onClick={chosenApp=null;appMenu=false})
+                                AgentTargets.all.forEach{app->
+                                    val installed=context.packageManager.getLaunchIntentForPackage(app.pkg)!=null
+                                    DropdownMenuItem(text={Text(app.label+if(installed)"" else " (not installed)")},enabled=installed,onClick={chosenApp=app;appMenu=false})
+                                }
+                            }
+                        }
+                        FlowModes(listOf("English","Hindi","Gujarati"),when(language){"hi-IN"->"Hindi";"gu-IN"->"Gujarati";else->"English"},!listening&&!vm.busy){
+                            language=when(it){"Hindi"->"hi-IN";"Gujarati"->"gu-IN";else->"en-IN"}
+                        }
+                    }
+                    Pill(if(agentState.connected)"Controls connected" else "Controls off · opening apps still works")
                     if(!agentState.connected)Section("Enable device controls"){
                         Text("This direct-install edition needs Android Accessibility access. Only an explicitly started task reads the selected app; no background monitoring. You can disable the service in Android settings or stop any session.",fontSize=13.sp)
                         Button(onClick={
@@ -216,29 +321,7 @@ private fun YourDriveApp(vm:DriveViewModel=viewModel()){
                             })
                         },enabled=!vm.busy,modifier=Modifier.fillMaxWidth()){Text("Open Accessibility settings")}
                     }
-                    var target by remember{mutableStateOf(AgentTargets.all.first())}
-                    var appMenu by remember{mutableStateOf(false)}
-                    var drafts by remember{mutableStateOf(true)}
-                    var send by remember{mutableStateOf(false)}
-                    Section("Target app"){
-                        Box{
-                            OutlinedButton(onClick={appMenu=true},enabled=!vm.busy,modifier=Modifier.fillMaxWidth()){Text(target.label)}
-                            DropdownMenu(appMenu,{appMenu=false},modifier=Modifier.heightIn(max=380.dp)){
-                                AgentTargets.all.forEach{app->
-                                    val installed=remember(app){context.packageManager.getLaunchIntentForPackage(app.pkg)!=null}
-                                    DropdownMenuItem(text={Text(app.label+if(installed)"" else " (not installed)")},onClick={target=app;appMenu=false})
-                                }
-                            }
-                        }
-                        OutlinedTextField(vm.prompt.take(600),{vm.prompt=it.take(600)},Modifier.fillMaxWidth(),
-                            label={Text("What should YourDrive do?")},placeholder={Text("Open a chat and summarize its visible messages, or draft a reply.")},minLines=3,enabled=!vm.busy)
-                        OutlinedButton(onClick={
-                            if(listening)stopVoice()
-                            else if(localSpeech.available()){
-                                if(ContextCompat.checkSelfPermission(context,Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED)startLocalVoice()
-                                else microphone.launch(Manifest.permission.RECORD_AUDIO)
-                            }else confirmation=Confirm("Android speech provider","On-device speech is unavailable; external Android voice provider may use the internet.","Use provider",::launchVoice)
-                        },enabled=!vm.busy){Text(if(listening)"Stop listening" else "Speak task")}
+                    Section("Task permissions"){
                         Row(verticalAlignment=Alignment.CenterVertically){
                             Checkbox(checked=drafts,onCheckedChange={drafts=it;if(!it)send=false},enabled=!vm.busy)
                             Text("Allow drafting and editable fields (review required)",fontSize=13.sp)
@@ -247,34 +330,12 @@ private fun YourDriveApp(vm:DriveViewModel=viewModel()){
                             Checkbox(checked=send,onCheckedChange={send=it},enabled=!vm.busy&&drafts)
                             Text("Allow sending only after on-screen approval",fontSize=13.sp)
                         }
-                        Text("Engine: ${vm.phoneAgentEngine()}",color=Mint,fontSize=12.sp)
-                        if(!vm.phoneAgentReady())TextButton(onClick={page=Screen.MODELS}){Text("Set up local AI or cloud key")}
-                        Button(onClick={
-                            val chosen=target;val task=vm.prompt.take(600);val allowDraft=drafts;val allowSend=send
-                            val cloud=vm.phoneAgentCloud()
-                            val intent=context.packageManager.getLaunchIntentForPackage(chosen.pkg)
-                            if(intent==null){speechError="Install ${chosen.label} before starting.";return@Button}
-                            val disclosure=if(cloud)"Visible accessible text from the selected app and the task will be sent to ${vm.provider.label} for each planning step. The key stays in secure storage." else "Visible accessible text is processed by the on-device model. No cloud fallback."
-                            confirmation=Confirm("Start phone task in ${chosen.label}?","$disclosure A visible YourDrive overlay stays active during the session. Maximum 10 steps / 5 minutes. Review any ambiguous tap or draft; sending requires separate approval. Protected fields, payments, deletion, and unrelated apps are blocked.","Start task",{
-                                stopVoice();speechError=""
-                                if(vm.startPhoneTask(chosen,task,allowDraft,allowSend,cloud)){
-                                    runCatching{context.startActivity(intent)}.onFailure{AgentBridge.stop();speechError="Unable to launch selected app."}
-                                }else speechError="Agent could not start. Check permission, model and task."
-                            })
-                        },enabled=agentState.connected&&!vm.busy&&vm.phoneAgentReady()&&vm.prompt.isNotBlank(),modifier=Modifier.fillMaxWidth().height(52.dp)){
-                            Text("Start phone task",fontSize=16.sp,fontWeight=FontWeight.Bold)
+                    }
+                    Section("Try a command"){
+                        listOf("Open WhatsApp","Search YouTube for Gujarati recipes","Find Ahmedabad on Google Maps","Read the latest message from Asha on WhatsApp","WhatsApp draft to Asha: Meeting at 3").forEach{example->
+                            TextButton(enabled=!vm.busy,onClick={vm.prompt=example;speechError=""}){Text(example)}
                         }
                     }
-                    Section("Task progress"){
-                        Text(agentState.stage,color=Mint)
-                        if(agentState.running){
-                            LinearProgressIndicator(Modifier.fillMaxWidth())
-                            Button(onClick={AgentBridge.stop()},modifier=Modifier.fillMaxWidth()){Text("Stop session")}
-                        }
-                        agentState.events.forEach{Text(it,fontSize=12.sp,color=Muted)}
-                        if(agentState.result.isNotBlank())Text(agentState.result)
-                    }
-                    Text("Experimental direct-install device-agent edition. UI automation depends on the target app's Android Accessibility controls. No coordinate tapping, password access or hidden sessions.",fontSize=12.sp,color=Muted)
                 }
                 Screen.HOME->{
                     Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(9.dp)){
