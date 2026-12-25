@@ -2,7 +2,7 @@ name: YourDrive Live
 on:
   push:
     branches: [main]
-    paths: ['joyride/**', 'live/**', '.github/workflows/live.yml', 'app/src/main/res/drawable/ic_yourdrive.xml']
+    paths: ['joyride/**', 'live/**', '.github/workflows/live.yml', 'app/src/**', 'app/build.gradle.kts']
   workflow_dispatch:
 permissions:
   contents: read

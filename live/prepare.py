@@ -96,3 +96,7 @@ patch(tests / "SetupTest.kt", [
     ("Join our Discord", "Session guide")
 ])
 print(dest)
+
+# Add the same tested local and external-provider engine as Device Agent.
+from integrate import add_models
+add_models(root, dest)
