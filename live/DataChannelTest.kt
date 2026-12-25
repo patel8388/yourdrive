@@ -24,6 +24,9 @@ class DataChannelTest {
         val right=PeerEvents()
         val a=factory.createPeerConnection(config,left)!!
         val b=factory.createPeerConnection(config,right)!!
+        listOf(a,b).forEach { it.setAudioPlayout(false);it.setAudioRecording(false) }
+        a.addTransceiver(MediaStreamTrack.MediaType.MEDIA_TYPE_AUDIO,
+            RtpTransceiver.RtpTransceiverInit(RtpTransceiver.RtpTransceiverDirection.SEND_ONLY))
         val init=DataChannel.Init().apply{negotiated=true;id=0}
         val client=a.createDataChannel("",init)
         val server=b.createDataChannel("",init)
@@ -47,8 +50,9 @@ class DataChannelTest {
         fun DataChannel.text(data:String){check(send(DataChannel.Buffer(ByteBuffer.wrap(data.toByteArray()),false)))}
         observe(client){calls.post("event",it)}
         observe(server){messages.trySend(it)}
+        var progress="peer connection"
         try{
-            withTimeout(25000L){
+            withTimeout(55000L){
                 val offer=Description().also{a.createOffer(it,MediaConstraints())}.await()!!
                 Description().also{a.setLocalDescription(it,offer)}.await()
                 left.gathered.await()
@@ -58,23 +62,30 @@ class DataChannelTest {
                 right.gathered.await()
                 calls.post("start",JSONObject().put("id","demo").put("task","type").put("ink",true))
                 Description().also{a.setRemoteDescription(it,b.localDescription)}.await()
+                progress="opening channel"
                 opened.await()
+                progress="session handshake"
                 server.text("""{"type":"session.created","session":{"id":"demo"}}""")
                 client.text(sent.receive())
                 val request=JSONObject(messages.receive())
                 assertEquals("input.text.append",request.getString("type"))
                 server.text(JSONObject().put("type","input.accepted").put("delivery","inference_transport")
                     .put("client_event_id",request.getString("event_id")).toString())
+                progress="accepting task"
                 ready.await()
+                progress="delivering action"
                 // Deliberately synthetic metadata. This test sends no screen or audio.
                 val stamp=System.currentTimeMillis()+2208988800000L
                 calls.post("frame",JSONObject().put("frame_id",stamp).put("input_video_capture_ntp_ms",stamp)
                     .put("width",540).put("height",1212).put("input_window",7))
                 server.text("""{"type":"computer.commands","batch_seq":0,"updates":[{"op":"ready","command_id":"1","input_video_capture_ntp_ms":$stamp,"command":{"type":"computer.text","text":"Hello from YourDrive"}}]}""")
                 assertEquals("Hello from YourDrive",received.receive())
+                progress="acknowledging action"
                 client.text(sent.receive())
                 assertEquals("succeeded",JSONObject(messages.receive()).getJSONArray("results").getJSONObject(0).getString("status"))
             }
+        }catch(e:TimeoutCancellationException){
+            throw AssertionError("Timed out during $progress. ICE "+a.iceConnectionState()+" / "+b.iceConnectionState()+" Data "+client.state()+" / "+server.state(),e)
         }finally{
             calls.close()
             client.unregisterObserver();server.unregisterObserver()

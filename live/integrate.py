@@ -22,8 +22,10 @@ def add_models(root: Path,dest: Path):
     activity=main/"java/com/shreeji/yourdrive/MainActivity.kt"
     replace(activity,"import android.Manifest","import android.Manifest\nimport inc.`fun`.joyride.R")
     replace(activity.parent/"device/ScreenCaptureService.kt","import com.shreeji.yourdrive.R","import inc.`fun`.joyride.R")
+    replace(activity,"{YourDriveApp()}",'{YourDriveApp(intent.getBooleanExtra("models",false))}')
+    replace(activity,"fun YourDriveApp(vm:", "fun YourDriveApp(openModels:Boolean,vm:")
     replace(activity,"if(DeviceAgent.available)Screen.AGENT else Screen.HOME",
-            'if((context as? Activity)?.intent?.getBooleanExtra("models",false)==true)Screen.MODELS else Screen.AGENT')
+            'if(openModels)Screen.MODELS else Screen.AGENT')
     replace(activity,'"YourDrive Agent"','"Phone agent"')
     replace(activity,'Enable YourDrive Device Agent Controls','Enable YourDrive Agent Controls')
     replace(activity,'val targets=TaskRouting.targets(vm.prompt)','''if(inc.`fun`.joyride.skydive.SkydiveForeground.active!=null){
@@ -107,4 +109,8 @@ def add_models(root: Path,dest: Path):
             egl.release()
             org.junit.Assume.assumeTrue("AVD lacks a hardware AVC encoder. Run original video test on ARM.",false)
         }''')
+        # Allow slow software-rendered AVDs time to finish the same animation.
+        overlay=test.parent/"OverlayTest.kt"
+        overlay.write_text(overlay.read_text().replace(".await(3, TimeUnit.SECONDS)",".await(12, TimeUnit.SECONDS)"))
+        shutil.copy2(root/"live/KeyStorageTest.kt",test.parent/"KeyStorageTest.kt")
         shutil.copy2(root/"live/DataChannelTest.kt",test.parent/"DataChannelTest.kt")

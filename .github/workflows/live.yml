@@ -110,7 +110,7 @@ jobs:
           tests = [t for f in Path("app/build/outputs/androidTest-results").rglob("TEST-*.xml") for t in ET.parse(f).iter("testcase")]
           passed = {t.get("name") for t in tests if not any(t.find(x) is not None for x in ("skipped", "error", "failure"))}
           print("Passed",len(passed),"Skipped",[t.get("name") for t in tests if t.find("skipped") is not None])
-          assert {"localWebRtcCommandRoundTrip","modelsOpenWithoutChatGpt","actualClicksSearchAndVerifiedDraft"} <= passed
+          assert {"localWebRtcCommandRoundTrip","modelsOpenWithoutChatGpt","geminiSurvivesReopen","actualClicksSearchAndVerifiedDraft"} <= passed
           PY
       - name: Show test diagnostics
         if: failure()
