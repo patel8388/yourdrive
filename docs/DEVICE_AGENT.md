@@ -1,13 +1,23 @@
-# YourDrive device agent — 0.4.0 alpha
+# YourDrive device agent — 0.5.0 alpha
 
 ## Setup
 Download the device-agent debug APK from the successful Android CI workflow (not the standard APK). Both flavors use the same application ID and are mutually exclusive. Android may require a matching signing certificate for an update; uninstalling deletes local settings, keys and downloaded models.
 
 1. Open YourDrive and select a supported installed app in Agent.
-2. Configure a local model or configure and test a cloud API key under Settings. A local engine never silently falls back to cloud. Local model downloads are separate and small models may not reliably plan complex tasks.
+2. For open-ended tasks, configure a local model or test a cloud API key under Models. Built-in routines skip the planner. A local engine never silently falls back to cloud. Local model downloads are separate and small models may not reliably plan complex tasks.
 3. Read the disclosure, open Android Accessibility settings and manually enable YourDrive Device Agent. Android may impose additional accessibility restrictions on directly installed apps; do not disable Play Protect or bypass OS protections.
-4. Enter or speak a task. Enable drafting if you want text entered; enable sending only if you intend to approve a send action. Start the task and, if using cloud, explicitly authorize the selected provider to receive the task and visible accessible UI text.
+4. Speak the task or enter it and tap Run task. The app name in the command takes precedence over the picker. Enable drafting if you want text entered; enable sending only if you intend to approve a send action. Start the task and, if using cloud, explicitly authorize the selected provider to receive the task and visible accessible UI text.
 5. Watch the target app and live overlay. Approve or reject proposed consequential/unknown actions. Stop immediately with the overlay or return to YourDrive. Read the resulting task report in YourDrive.
+
+## Quick checks
+
+- **Open WhatsApp** requests the launcher directly. No model or Accessibility access is needed.
+- **Search YouTube for Gujarati recipes**, **Find Ahmedabad on Google Maps** and **Search Chrome for weather** use a reviewed app-specific search link. The target app receives the query and may use the internet.
+- **Read the visible screen in Gmail** returns accessible text. Use Read result aloud in Agent for offline speech. A visible message can be truncated, and the last visible message may be old or written by you.
+- **Read the latest message from Asha on WhatsApp** looks for an exact visible contact and a matching conversation title. Replace Asha with the saved name. If search is unavailable, open the correct conversation first and rerun.
+- **WhatsApp draft to Asha: Meeting at 3** looks for an empty message field and checks the inserted text. **WhatsApp send to Asha: Meeting at 3** also requires sending enabled and final approval. Review the actual chat, recipient and message before approving. Multiple people can have the same name. Existing drafts are preserved in this routine.
+- **Scroll down in Google Keep** scrolls a visible accessible region. Other tasks such as summarization require a capable model. The smallest local models may return invalid actions.
+- Built-in commands primarily use English. Speech recognition options include Hindi and Gujarati. A few localized app names and open commands are recognized. Available speech packs depend on the device.
 
 ## Current execution
 - Observe visible accessible nodes of the chosen package, ask the chosen model for one structured action, validate the node and action, execute it via Android Accessibility, then re-observe.
@@ -17,7 +27,7 @@ Download the device-agent debug APK from the successful Android CI workflow (not
 - Supported target choices are WhatsApp, WhatsApp Business, Telegram, Gmail, Chrome, Maps, Calendar, Keep, YouTube and Google Calculator. These are allowlisted targets, not claims of tested compatibility. Actual interaction varies by app version, language, and Android device. Non-accessible content cannot be reliably read or controlled.
 
 ## Acceptance tests
-Automated tests use a simulated driver: search then select a contact, review a draft and a send, read visible content, refuse unconsented sending, reject a review, refuse stale/cross-package/protected actions and malformed model responses. Android CI builds/lints both flavors. These are not physical-device or live-model tests.
+Unit tests use a simulated driver: search then select a contact, review a draft and a send, read visible content, refuse unconsented sending, reject a review, refuse stale/cross-package/protected actions and malformed model responses. Android CI builds/lints both flavors. A separate Android emulator test runs the actual accessibility node reader and executor against an in-app fixture using Android instrumentation. This does not exercise service binding, a physical phone, external apps, microphone recognition or live model inference.
 
 Physical device checklist: grant/revoke accessibility, search an installed app, read a non-sensitive visible message, type a test draft, approve a send to a consenting test contact, reject the same request, press Stop mid-task, switch app, test wrong API key and offline local inference. Verify resulting app state independently; do not use real client data or payments during testing.
 

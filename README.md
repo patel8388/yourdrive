@@ -6,11 +6,15 @@
 
 ## Status
 
-**0.4.0-alpha — Device agent experiment.** The separately installed device-agent flavor opens to a task screen, launches a selected app, observes its Android Accessibility UI and performs bounded multi-step navigation, reading and reviewed drafting/sending. The standard flavor retains the voice assistant without Accessibility control. CI and physical-device validation are separate gates.
+**0.5.0-alpha — Device agent experiment.** The separately installed device-agent flavor opens to a task screen, launches a selected app, observes its Android Accessibility UI and performs bounded multi-step navigation, reading and reviewed drafting/sending. The standard flavor retains the voice assistant without Accessibility control. CI and physical-device validation are separate gates.
 
 The intended project is independent of OpenAI Skydive or other proprietary apps. No upstream source code has been imported into this repository at this phase.
 
+Start with **Open WhatsApp** or **Search YouTube for Gujarati recipes**. The Agent tab routes voice and typed commands to the same dispatcher. Built-in tasks require no AI model. Select Models for open-ended tasks. The standard build is labeled separately and lacks in-app controls.
+
 ## Project documentation
+
+- [Source comparison of 22 phone agent repositories](docs/PHONE_AGENT_REVIEW.md)
 
 - [Device-agent setup, limitations and acceptance tests](docs/DEVICE_AGENT.md)
 - [Lightweight model catalog and API key setup](docs/LOCAL_MODELS_AND_KEYS.md)

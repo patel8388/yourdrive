@@ -1,4 +1,4 @@
-# Implementation status — 0.4.0-alpha
+# Implementation status — 0.5.0-alpha
 
 This is an original Android alpha implementation, not a completed production release. No third-party upstream application source was copied. The referenced LiteRT-LM dependency is pinned; model weights are not bundled.
 
