@@ -6,7 +6,7 @@
 
 ## Status
 
-**Phase 00 — planning and branding.** This is not an installable Android app yet. The planned application will understand voice/text requests, reason over user-authorized screen and file context, coordinate tools and agents, verify results, and provide an auditable task report.
+**0.1.0-alpha — Android implementation in development.** Source is present; the APK must pass the CI build and actual device validation before distribution. The planned application will understand voice/text requests, reason over user-authorized screen and file context, coordinate tools and agents, verify results, and provide an auditable task report.
 
 The intended project is independent of OpenAI Skydive or other proprietary apps. No upstream source code has been imported into this repository at this phase.
 
@@ -38,7 +38,7 @@ Standard build targets Google Play with applicable policy review. Developer buil
 
 Proposed license for original YourDrive code: Apache-2.0, pending owner confirmation. No third-party code has been incorporated. Each upstream dependency must be reviewed and pinned with required attribution before integration. See the upstream audit.
 
-## Next milestone
+## Development status
 
-Implement all planned modules, run automated and integration tests during development, then deliver the consolidated final APK/AAB, test evidence and release status. No owner testing required at each milestone.
+See [implementation status](docs/IMPLEMENTATION_STATUS.md) for implemented source, limitations and build instructions. Automated checks are run throughout development; owner testing is consolidated at release. See [Android CI](.github/workflows/android.yml).
 

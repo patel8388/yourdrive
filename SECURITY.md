@@ -1,0 +1,2 @@
+# Security
+At foundation stage no execution app has been published. Please use GitHub private vulnerability reporting if enabled, or contact the repository owner privately to report suspected vulnerabilities. Never include real credentials, private screenshots or personal information in public issues. Give reproduction steps, exact version and impact using synthetic test data. Release builds must have a threat model, dependency audit, permission review, verified checksums and evidence of negative policy tests. Never bypass platform safety checks.

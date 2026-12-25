@@ -1,0 +1,8 @@
+<resources>
+    <style name="Theme.YourDrive" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:windowBackground">#0B1324</item>
+        <item name="android:colorAccent">#41E3BD</item>
+    </style>
+</resources>
