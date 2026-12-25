@@ -4,11 +4,17 @@
 
 <p align="center"><strong>Your phone. Your AI. Your control.</strong><br/>An original Android-first, local-first AI agent by Shreeji Tech Ventures.</p>
 
-## Status
+## YourDrive Live · v0.6.0
+
+[Live Android setup and privacy](live/README.md) · [Live builds](https://github.com/patel8388/yourdrive/actions/workflows/live.yml) · [Full Joyride source](joyride)
+
+For continuous voice and cross-app screen control, use **YourDrive Live** on Android 13+ with an eligible Skydive account. This edition uses the Joyride engine and shares microphone audio and the screen with OpenAI during sessions. It installs separately. YourDrive Device Agent below continues to support local models and Gemini.
+
+## YourDrive Device Agent
 
 **0.5.0-alpha — Device agent experiment.** The separately installed device-agent flavor opens to a task screen, launches a selected app, observes its Android Accessibility UI and performs bounded multi-step navigation, reading and reviewed drafting/sending. The standard flavor retains the voice assistant without Accessibility control. CI and physical-device validation are separate gates.
 
-The intended project is independent of OpenAI Skydive or other proprietary apps. No upstream source code has been imported into this repository at this phase.
+The original Device Agent implementation remains separate. Live includes Joyride under its [MIT license](joyride/LICENSE) and retains the [nOS artwork notices](joyride/app/src/main/assets/licenses/nos-setup.txt).
 
 Start with **Open WhatsApp** or **Search YouTube for Gujarati recipes**. The Agent tab routes voice and typed commands to the same dispatcher. Built-in tasks require no AI model. Select Models for open-ended tasks. The standard build is labeled separately and lacks in-app controls.
 
