@@ -42,6 +42,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.shreeji.yourdrive.ai.LocalModel
+import com.shreeji.yourdrive.agent.*
 import com.shreeji.yourdrive.device.LocalSpeech
 import com.shreeji.yourdrive.device.PhoneActions
 import com.shreeji.yourdrive.core.PhoneCommand
@@ -68,13 +69,14 @@ class MainActivity:ComponentActivity(){
     }
 }
 
-private enum class Screen(val label:String,val glyph:String) { HOME("Live","◉"), MODELS("Models","◇"), WORKSPACE("Files","▤"), TOOLS("Tools","⊕"), PRIVACY("Privacy","◎") }
+private enum class Screen(val label:String,val glyph:String) { AGENT("Agent","✦"), HOME("Ask","◉"), MODELS("Models","◇"), WORKSPACE("Files","▤"), TOOLS("Tools","⊕"), PRIVACY("Privacy","◎") }
 private data class Confirm(val title:String,val detail:String,val label:String,val run:()->Unit)
 
 @Composable
 private fun YourDriveApp(vm:DriveViewModel=viewModel()){
     val context=LocalContext.current
-    var page by remember { mutableStateOf(Screen.HOME) }
+    var page by remember { mutableStateOf(if(DeviceAgent.available)Screen.AGENT else Screen.HOME) }
+    val agentState by AgentBridge.state.collectAsState()
     var confirmation by remember { mutableStateOf<Confirm?>(null) }
     var hash by remember { mutableStateOf("") }
     var ttsReady by remember { mutableStateOf(false) }
@@ -101,7 +103,8 @@ private fun YourDriveApp(vm:DriveViewModel=viewModel()){
     }
     fun submitRequest(text:String){
         if(vm.busy||text.isBlank())return
-        vm.prompt=text.take(12000);vm.consent=false;transcript=vm.prompt;actionStatus="";speechError=""
+        vm.prompt=text.take(if(page==Screen.AGENT)600 else 12000);vm.consent=false;transcript=vm.prompt;actionStatus="";speechError=""
+        if(page==Screen.AGENT)return
         val command=PhoneCommand.parse(vm.prompt)
         if(command!=null){
             val capability=when(command.kind){
@@ -176,7 +179,7 @@ private fun YourDriveApp(vm:DriveViewModel=viewModel()){
     Scaffold(containerColor=Midnight,
         bottomBar={
             NavigationBar(containerColor=Panel){
-                Screen.entries.forEach{s->NavigationBarItem(selected=page==s,onClick={if(page!=s){stopVoice();page=s}},
+                Screen.entries.filter{DeviceAgent.available||it!=Screen.AGENT}.forEach{s->NavigationBarItem(selected=page==s,onClick={if(page!=s){stopVoice();page=s}},
                     icon={Text(s.glyph,fontSize=21.sp,fontWeight=FontWeight.Bold)},label={Text(s.label,fontSize=11.sp)},
                     colors=NavigationBarItemDefaults.colors(indicatorColor=Color(0xFF25534E),selectedIconColor=Mint,selectedTextColor=Mint))}
             }
@@ -190,7 +193,7 @@ private fun YourDriveApp(vm:DriveViewModel=viewModel()){
                     Text("Your phone. Your AI. Your control.",fontSize=12.sp,color=Muted)}
                 Pill(vm.mode.name.lowercase().replaceFirstChar{it.uppercase()})
             }
-            if(vm.busy){
+            if(vm.busy&&!agentState.running){
                 val fraction=vm.downloadFraction
                 if(fraction!=null)LinearProgressIndicator(progress={fraction},modifier=Modifier.fillMaxWidth(),color=Mint,trackColor=Panel)
                 else LinearProgressIndicator(Modifier.fillMaxWidth(),color=Mint,trackColor=Panel)
@@ -200,6 +203,79 @@ private fun YourDriveApp(vm:DriveViewModel=viewModel()){
             if(vm.info.isNotBlank()) Text(vm.info,color=Muted,fontSize=13.sp)
             if(speechError.isNotBlank())Text(speechError,color=MaterialTheme.colorScheme.error,fontSize=13.sp)
             when(page){
+                Screen.AGENT->{
+                    Text("Phone agent",style=MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.SemiBold)
+                    Text("Give a task. YourDrive opens the app, reads visible controls and performs bounded steps.",color=Muted,fontSize=13.sp)
+                    Pill(if(agentState.connected)"Controls connected" else "Controls not enabled")
+                    if(!agentState.connected)Section("Enable device controls"){
+                        Text("This direct-install edition needs Android Accessibility access. Only an explicitly started task reads the selected app; no background monitoring. You can disable the service in Android settings or stop any session.",fontSize=13.sp)
+                        Button(onClick={
+                            confirmation=Confirm("Enable YourDrive controls?","Android will open Accessibility settings. Enable YourDrive Device Agent Controls only if you consent to visible UI access for tasks in the selected app. You can revoke it at any time.","Open settings",{
+                                runCatching{context.startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))}
+                                    .onFailure{speechError="Accessibility settings unavailable."}
+                            })
+                        },enabled=!vm.busy,modifier=Modifier.fillMaxWidth()){Text("Open Accessibility settings")}
+                    }
+                    var target by remember{mutableStateOf(AgentTargets.all.first())}
+                    var appMenu by remember{mutableStateOf(false)}
+                    var drafts by remember{mutableStateOf(true)}
+                    var send by remember{mutableStateOf(false)}
+                    Section("Target app"){
+                        Box{
+                            OutlinedButton(onClick={appMenu=true},enabled=!vm.busy,modifier=Modifier.fillMaxWidth()){Text(target.label)}
+                            DropdownMenu(appMenu,{appMenu=false},modifier=Modifier.heightIn(max=380.dp)){
+                                AgentTargets.all.forEach{app->
+                                    val installed=remember(app){context.packageManager.getLaunchIntentForPackage(app.pkg)!=null}
+                                    DropdownMenuItem(text={Text(app.label+if(installed)"" else " (not installed)")},onClick={target=app;appMenu=false})
+                                }
+                            }
+                        }
+                        OutlinedTextField(vm.prompt.take(600),{vm.prompt=it.take(600)},Modifier.fillMaxWidth(),
+                            label={Text("What should YourDrive do?")},placeholder={Text("Open a chat and summarize its visible messages, or draft a reply.")},minLines=3,enabled=!vm.busy)
+                        OutlinedButton(onClick={
+                            if(listening)stopVoice()
+                            else if(localSpeech.available()){
+                                if(ContextCompat.checkSelfPermission(context,Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED)startLocalVoice()
+                                else microphone.launch(Manifest.permission.RECORD_AUDIO)
+                            }else confirmation=Confirm("Android speech provider","On-device speech is unavailable; external Android voice provider may use the internet.","Use provider",::launchVoice)
+                        },enabled=!vm.busy){Text(if(listening)"Stop listening" else "Speak task")}
+                        Row(verticalAlignment=Alignment.CenterVertically){
+                            Checkbox(checked=drafts,onCheckedChange={drafts=it;if(!it)send=false},enabled=!vm.busy)
+                            Text("Allow drafting and editable fields (review required)",fontSize=13.sp)
+                        }
+                        Row(verticalAlignment=Alignment.CenterVertically){
+                            Checkbox(checked=send,onCheckedChange={send=it},enabled=!vm.busy&&drafts)
+                            Text("Allow sending only after on-screen approval",fontSize=13.sp)
+                        }
+                        Text("Engine: ${vm.phoneAgentEngine()}",color=Mint,fontSize=12.sp)
+                        if(!vm.phoneAgentReady())TextButton(onClick={page=Screen.MODELS}){Text("Set up local AI or cloud key")}
+                        Button(onClick={
+                            val chosen=target;val task=vm.prompt.take(600);val allowDraft=drafts;val allowSend=send
+                            val cloud=vm.phoneAgentCloud()
+                            val intent=context.packageManager.getLaunchIntentForPackage(chosen.pkg)
+                            if(intent==null){speechError="Install ${chosen.label} before starting.";return@Button}
+                            val disclosure=if(cloud)"Visible accessible text from the selected app and the task will be sent to ${vm.provider.label} for each planning step. The key stays in secure storage." else "Visible accessible text is processed by the on-device model. No cloud fallback."
+                            confirmation=Confirm("Start phone task in ${chosen.label}?","$disclosure A visible YourDrive overlay stays active during the session. Maximum 10 steps / 5 minutes. Review any ambiguous tap or draft; sending requires separate approval. Protected fields, payments, deletion, and unrelated apps are blocked.","Start task",{
+                                stopVoice();speechError=""
+                                if(vm.startPhoneTask(chosen,task,allowDraft,allowSend,cloud)){
+                                    runCatching{context.startActivity(intent)}.onFailure{AgentBridge.stop();speechError="Unable to launch selected app."}
+                                }else speechError="Agent could not start. Check permission, model and task."
+                            })
+                        },enabled=agentState.connected&&!vm.busy&&vm.phoneAgentReady()&&vm.prompt.isNotBlank(),modifier=Modifier.fillMaxWidth().height(52.dp)){
+                            Text("Start phone task",fontSize=16.sp,fontWeight=FontWeight.Bold)
+                        }
+                    }
+                    Section("Task progress"){
+                        Text(agentState.stage,color=Mint)
+                        if(agentState.running){
+                            LinearProgressIndicator(Modifier.fillMaxWidth())
+                            Button(onClick={AgentBridge.stop()},modifier=Modifier.fillMaxWidth()){Text("Stop session")}
+                        }
+                        agentState.events.forEach{Text(it,fontSize=12.sp,color=Muted)}
+                        if(agentState.result.isNotBlank())Text(agentState.result)
+                    }
+                    Text("Experimental direct-install device-agent edition. UI automation depends on the target app's Android Accessibility controls. No coordinate tapping, password access or hidden sessions.",fontSize=12.sp,color=Muted)
+                }
                 Screen.HOME->{
                     Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(9.dp)){
                         Text(if(listening)"Listening" else if(vm.busy)"Working" else "Ready to help",style=MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.SemiBold)
@@ -440,13 +516,13 @@ private fun YourDriveApp(vm:DriveViewModel=viewModel()){
                     Section("You're in control"){
                         Text("No account is required. Local inference never uses a cloud model unless Hybrid mode and per-task consent are selected.")
                         Text("Screen capture is one-frame, user-consented, processed locally. Credentials are encrypted. Documents stay in private storage.",fontSize=13.sp,color=Muted)
-                        Text("No background Accessibility automation, arbitrary shell execution, password entry, payments, or hidden screen access.",fontSize=13.sp,color=Muted)
+                        Text(if(DeviceAgent.available)"Device automation is confined to visible, explicitly started sessions for a selected app. No background monitoring, password entry, payments, or hidden screen access." else "No Accessibility automation, arbitrary shell execution, password entry, payments, or hidden screen access.",fontSize=13.sp,color=Muted)
                     }
                     Section("Clear private data"){
                         Text("Remove saved credentials, drafts, imported model, and current task context. This does not delete files or history stored by external providers.",fontSize=13.sp)
                         OutlinedButton(onClick={confirmation=Confirm("Permanently clear local data?","Your saved credentials, private drafts and imported model will be removed.","Clear local data",vm::clearPrivateData)},enabled=!vm.busy){Text("Clear local data")}
                     }
-                    Text("YourDrive AI 0.3.0-alpha · Shreeji Tech Ventures",fontSize=12.sp,color=Muted)
+                    Text("YourDrive AI 0.4.0-alpha · Shreeji Tech Ventures",fontSize=12.sp,color=Muted)
                     Text("Development release. Device testing and distribution review pending.",fontSize=12.sp,color=Muted)
                 }
             }

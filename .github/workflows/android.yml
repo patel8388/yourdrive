@@ -32,15 +32,22 @@ jobs:
             "$SDK/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK" "platforms;android-36" "build-tools;36.0.0"
           fi
       - name: Unit tests and debug APK
-        run: gradle --no-daemon :app:testDebugUnitTest :app:assembleDebug
+        run: gradle --no-daemon :app:testStandardDebugUnitTest :app:testDeviceAgentDebugUnitTest :app:assembleStandardDebug :app:assembleDeviceAgentDebug
       - name: Android lint
-        run: gradle --no-daemon :app:lintDebug
-      - name: Upload APK
+        run: gradle --no-daemon :app:lintStandardDebug :app:lintDeviceAgentDebug
+      - name: Upload device-agent APK
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: YourDrive-v0.3.0-alpha-debug
-          path: app/build/outputs/apk/debug/*.apk
+          name: YourDrive-v0.4.0-device-agent-debug
+          path: app/build/outputs/apk/deviceAgent/debug/*.apk
+          if-no-files-found: error
+      - name: Upload standard APK
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: YourDrive-v0.4.0-standard-debug
+          path: app/build/outputs/apk/standard/debug/*.apk
           if-no-files-found: error
       - name: Upload test and lint reports
         if: always()

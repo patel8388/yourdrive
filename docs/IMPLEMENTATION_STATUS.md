@@ -1,8 +1,9 @@
-# Implementation status — 0.3.0-alpha
+# Implementation status — 0.4.0-alpha
 
 This is an original Android alpha implementation, not a completed production release. No third-party upstream application source was copied. The referenced LiteRT-LM dependency is pinned; model weights are not bundled.
 
 Implemented source:
+- Device-agent flavor: single selected app, live Accessibility tree, structured observe-plan-act-check loop, visible overlay with stop and approval, bounded steps, package confinement and protected-screen checks. Standard flavor excludes the service. Simulated driver tests cover navigation, reading, reviewed drafting/sending and stop conditions; actual app compatibility is not yet established.
 - Native Compose voice-first Live interface, foreground microphone, transcript, optional typed composer, task status, results, five tabs, and original branding.
 - Cloud BYOK providers: Gemini, OpenAI, Anthropic, OpenRouter, Groq, DeepSeek, Mistral, Cerebras, custom HTTPS (API compatibility and account availability require live tests).
 - Android Keystore AES/GCM, no backup, settings, per-task cloud consent and local-only/hybrid router.
@@ -14,11 +15,11 @@ Implemented source:
 - Policy and task budget JVM unit tests, CI debug build and lint workflow.
 
 Not implemented / not verified:
-- General autonomous phone Accessibility control (excluded from Google Play-targeted app); persistent overlay; verified disability app; arbitrary shell execution.
+- Unrestricted or cross-app autonomous control, persistent background overlay, verified disability app, arbitrary shell execution.
 - True parallel sub-agent runtime, continuous duplex voice or live vision streaming, full skills marketplace, direct cross-device execution, background recurring agent tasks, OCR beyond ML Kit supported Latin script, PDF OCR, audio/video model inference, AICore/NPU/GPU integration, Room-backed task memory, automated multi-cloud provider fallback.
 - Default model configuration is bundled; weights are a separate one-time download. Advanced import requires trusted checksum and compatible weights. No downloaded executable code, model bundling or confirmed hardware acceleration.
 - End-to-end physical-device testing, live provider tests, malware/Play Protect scan, release signing, publishing approval. No promise of broad Skydive parity or Store approval.
 
-Build with JDK 17, Gradle 8.13, Android SDK 36: `gradle :app:testDebugUnitTest :app:assembleDebug :app:lintDebug`. CI uses a hosted Android environment. ARM64 APK only for this alpha. 
+Build with JDK 17, Gradle 8.13, Android SDK 36: `gradle :app:testStandardDebugUnitTest :app:testDeviceAgentDebugUnitTest :app:assembleStandardDebug :app:assembleDeviceAgentDebug :app:lintStandardDebug :app:lintDeviceAgentDebug`. CI uses a hosted Android environment. ARM64 APK only for this alpha. 
 
 See [model and key update](LOCAL_MODELS_AND_KEYS.md) for current profile sizes, encrypted key slots and connection test.

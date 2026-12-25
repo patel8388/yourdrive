@@ -6,12 +6,13 @@
 
 ## Status
 
-**0.3.0-alpha — Voice-first Android agent in development.** Source is present; the APK must pass the CI build and actual device validation before distribution. The app now opens to a foreground voice session with optional typed requests, local screen OCR, reviewed native app/timer/link handoffs, and one-tap verified local model downloads from 143 MB, with Gemma 4 still available.
+**0.4.0-alpha — Device agent experiment.** The separately installed device-agent flavor opens to a task screen, launches a selected app, observes its Android Accessibility UI and performs bounded multi-step navigation, reading and reviewed drafting/sending. The standard flavor retains the voice assistant without Accessibility control. CI and physical-device validation are separate gates.
 
 The intended project is independent of OpenAI Skydive or other proprietary apps. No upstream source code has been imported into this repository at this phase.
 
 ## Project documentation
 
+- [Device-agent setup, limitations and acceptance tests](docs/DEVICE_AGENT.md)
 - [Lightweight model catalog and API key setup](docs/LOCAL_MODELS_AND_KEYS.md)
 - [Voice-first session and default local model](docs/VOICE_LOCAL.md)
 - [Master product and implementation plan](docs/MASTER_PLAN.md)
@@ -34,7 +35,7 @@ The intended project is independent of OpenAI Skydive or other proprietary apps.
 
 ## Distribution strategy
 
-Standard build targets Google Play with applicable policy review. Developer build targets explicitly installed, user-consented experiments; it will not bypass Android security or privacy controls. No Google Play approval is claimed. CI debug APKs are available from successful workflow runs.
+Standard build targets Google Play with applicable policy review. Device-agent build is for direct installation and explicitly user-consented experiments; it is not intended for Google Play distribution under the current autonomous Accessibility policy; it will not bypass Android security or privacy controls. No Google Play approval is claimed. CI debug APKs are available from successful workflow runs.
 
 ## License
 

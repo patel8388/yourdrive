@@ -12,6 +12,7 @@ import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import com.shreeji.yourdrive.ai.*
+import com.shreeji.yourdrive.agent.*
 import com.shreeji.yourdrive.core.*
 import com.shreeji.yourdrive.device.Workspace
 import com.shreeji.yourdrive.device.ScreenPreview
@@ -69,7 +70,8 @@ class DriveViewModel(app:Application):AndroidViewModel(app) {
     var consent by mutableStateOf(false)
     var kind by mutableStateOf(TaskKind.ASK)
     var status by mutableStateOf("Ready")
-    var busy by mutableStateOf(false);private set
+    private var workBusy by mutableStateOf(false)
+    val busy:Boolean get()=workBusy||AgentBridge.state.value.running
     var results by mutableStateOf<TaskOutcome?>(null);private set
     var timeline by mutableStateOf<List<String>>(emptyList());private set
     var files by mutableStateOf(workspace.list());private set
@@ -157,13 +159,13 @@ class DriveViewModel(app:Application):AndroidViewModel(app) {
     private fun launchWork(label:String, work:suspend ()->Unit){
         if(busy)return
         val ticket=++sequence
-        busy=true; status=label;info=""
+        workBusy=true; status=label;info=""
         job=viewModelScope.launch{
             try {work();if(ticket==sequence)status="Ready"}
             catch(e:CancellationException){if(ticket==sequence)status="Stopped";throw e}
             catch(e:Exception){if(ticket==sequence){status="Failed";info=e.message?.take(240)?:"Operation failed."}}
             catch(e:LinkageError){if(ticket==sequence){status="Failed";info="Native runtime is not compatible with this device."}}
-            finally{if(ticket==sequence){busy=false;downloadLabel="";downloadFraction=null;localInstalled=gemma.installed}}
+            finally{if(ticket==sequence){workBusy=false;downloadLabel="";downloadFraction=null;localInstalled=gemma.installed}}
         }
     }
     fun importModel(uri:Uri,hash:String){launchWork("Verifying and importing local model"){
@@ -213,6 +215,27 @@ class DriveViewModel(app:Application):AndroidViewModel(app) {
             }finally{recognizer.close()}
         }
     }
+    fun phoneAgentCloud()=mode==Policy.Mode.CLOUD||(mode==Policy.Mode.HYBRID&&!localInstalled)
+    fun phoneAgentEngine()=if(phoneAgentCloud())provider.label+" · Key "+keySlot else gemma.activeLabel+" (local)"
+    fun phoneAgentReady()=if(phoneAgentCloud())hasKey() else localInstalled
+    fun startPhoneTask(target:AgentTarget,task:String,drafts:Boolean,send:Boolean,cloudApproved:Boolean):Boolean{
+        if(busy||!DeviceAgent.available||!AgentBridge.state.value.connected||!phoneAgentReady())return false
+        if(task.isBlank()||task.length>600||AgentProtocol.unsafeTask(task)){
+            info="Task is empty, too long, or involves a protected action.";return false
+        }
+        val isCloud=phoneAgentCloud()
+        if(isCloud&&!cloudApproved){info="Cloud screen processing was not authorized.";return false}
+        val selected=if(isCloud)Policy.Mode.CLOUD else Policy.Mode.LOCAL
+        val config=settings()
+        val budget=TaskBudget(10,0)
+        val request=AgentRequest(target,task,drafts,send&&drafts,phoneAgentEngine()){system,input->
+            router.complete(selected,isCloud&&cloudApproved,config,system,input,budget).text
+        }
+        val started=AgentBridge.start(request)
+        if(!started)info="Unable to start visible device controls. Connect the service and try again."
+        else info=""
+        return started
+    }
     fun runTask(){
         if(busy||prompt.isBlank())return
         val task=prompt.trim();val context=attached
@@ -227,11 +250,12 @@ class DriveViewModel(app:Application):AndroidViewModel(app) {
         }
     }
     fun stop(){
+        if(AgentBridge.state.value.running){AgentBridge.stop();return}
         budget?.stop()
         if(busy){status="Stopping…";job?.cancel();gemma.cancelDownload();info="Stopping task. No new task will start until cleanup completes."}
         else{status="Stopped";info="No task is running."}
     }
-    override fun onCleared(){budget?.stop();gemma.cancelDownload();super.onCleared()}
+    override fun onCleared(){AgentBridge.stop();budget?.stop();gemma.cancelDownload();super.onCleared()}
     fun saveResult(){
         val result=results?.answer?.text?:return
         try{workspace.save("YourDrive",result);files=workspace.list();info="Draft saved in your private workspace."}

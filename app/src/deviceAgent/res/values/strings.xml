@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">YourDrive Device Agent</string>
+    <string name="agent_service_name">YourDrive Device Agent Controls</string>
+    <string name="agent_service_description">Reads visible UI of one selected app and performs reviewed actions only during an explicitly started, visible, time-limited task. Stop in the overlay at any time. No background monitoring.</string>
+</resources>

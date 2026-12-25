@@ -10,10 +10,15 @@ android {
         applicationId = "com.shreeji.yourdrive"
         minSdk = 30
         targetSdk = 36
-        versionCode = 3
-        versionName = "0.3.0-alpha"
+        versionCode = 4
+        versionName = "0.4.0-alpha"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += "arm64-v8a" }
+    }
+    flavorDimensions += "distribution"
+    productFlavors {
+        create("standard") { dimension = "distribution" }
+        create("deviceAgent") { dimension = "distribution"; versionNameSuffix = "-device" }
     }
     buildFeatures { compose = true }
     compileOptions {
