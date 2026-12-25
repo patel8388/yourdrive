@@ -1,0 +1,44 @@
+# YourDrive AI
+
+<p align="center"><img src="branding/yourdrive-icon.svg" alt="YourDrive AI logo" width="112"/></p>
+
+<p align="center"><strong>Your phone. Your AI. Your control.</strong><br/>An original Android-first, local-first AI agent by Shreeji Tech Ventures.</p>
+
+## Status
+
+**Phase 00 — planning and branding.** This is not an installable Android app yet. The planned application will understand voice/text requests, reason over user-authorized screen and file context, coordinate tools and agents, verify results, and provide an auditable task report.
+
+The intended project is independent of OpenAI Skydive or other proprietary apps. No upstream source code has been imported into this repository at this phase.
+
+## Project documentation
+
+- [Master product and implementation plan](docs/MASTER_PLAN.md)
+- [22-repository source and license audit](docs/UPSTREAM_AUDIT.md)
+- [Architecture and task engine](docs/ARCHITECTURE.md)
+- [Safety, privacy and distribution](docs/SAFETY_AND_PRIVACY.md)
+- [Milestones and release acceptance gates](docs/ROADMAP.md)
+- [Brand guidelines](branding/BRAND.md)
+- [Security policy](SECURITY.md)
+- [Contribution guidelines](CONTRIBUTING.md)
+
+## Planned deliverables
+
+- Native Kotlin/Jetpack Compose Android app, Android 11+ baseline; feature-specific OS checks.
+- Original floating assistant, text and voice conversation, task timeline, provider settings.
+- Official or user-authorized model APIs; optional Google Gemma 4 via LiteRT-LM / compatible AICore and other approved local models; no required central account for BYOK use.
+- App intents and permitted APIs, user-consented screen analysis; separately reviewed developer-only experiments.
+- Agent orchestration, skills, MCP integrations, file workspaces and sub-agents.
+- A visible execution session, user approvals for consequential actions, global pause/stop and auditable outcomes.
+
+## Distribution strategy
+
+Standard build targets Google Play with applicable policy review. Developer build targets explicitly installed, user-consented experiments; it will not bypass Android security or privacy controls. No Google Play approval or APK is claimed yet.
+
+## License
+
+Proposed license for original YourDrive code: Apache-2.0, pending owner confirmation. No third-party code has been incorporated. Each upstream dependency must be reviewed and pinned with required attribution before integration. See the upstream audit.
+
+## Next milestone
+
+Implement all planned modules, run automated and integration tests during development, then deliver the consolidated final APK/AAB, test evidence and release status. No owner testing required at each milestone.
+
