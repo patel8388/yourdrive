@@ -1,8 +1,10 @@
 package com.shreeji.yourdrive
 
+import android.Manifest
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Bundle
@@ -15,6 +17,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -24,6 +28,12 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.geometry.Offset
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.LifecycleOwner
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -31,7 +41,10 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.shreeji.yourdrive.ai.McpTool
+import com.shreeji.yourdrive.ai.DefaultGemma
+import com.shreeji.yourdrive.device.LocalSpeech
+import com.shreeji.yourdrive.device.PhoneActions
+import com.shreeji.yourdrive.core.PhoneCommand
 import com.shreeji.yourdrive.ai.Provider
 import com.shreeji.yourdrive.core.Policy
 import com.shreeji.yourdrive.core.TaskKind
@@ -55,7 +68,7 @@ class MainActivity:ComponentActivity(){
     }
 }
 
-private enum class Screen(val label:String,val glyph:String) { HOME("Home","⌂"), MODELS("Models","◇"), WORKSPACE("Files","▤"), TOOLS("Tools","⊕"), PRIVACY("Privacy","◎") }
+private enum class Screen(val label:String,val glyph:String) { HOME("Live","◉"), MODELS("Models","◇"), WORKSPACE("Files","▤"), TOOLS("Tools","⊕"), PRIVACY("Privacy","◎") }
 private data class Confirm(val title:String,val detail:String,val label:String,val run:()->Unit)
 
 @Composable
@@ -69,10 +82,60 @@ private fun YourDriveApp(vm:DriveViewModel=viewModel()){
     DisposableEffect(Unit){onDispose{tts.stop();tts.shutdown()}}
     val preview by ScreenPreview.state.collectAsState()
     var speechError by remember{mutableStateOf("")}
+    var listening by remember { mutableStateOf(false) }
+    var transcript by remember { mutableStateOf("") }
+    var typed by remember { mutableStateOf(false) }
+    var autoSpeak by remember { mutableStateOf(true) }
+    var language by remember { mutableStateOf("en-IN") }
+    var actionStatus by remember { mutableStateOf("") }
+    val localSpeech=remember(context){LocalSpeech(context)}
+    fun stopVoice(){localSpeech.stop();listening=false;tts.stop()}
+    DisposableEffect(context,localSpeech){
+        val owner=context as? LifecycleOwner
+        val observer=LifecycleEventObserver{_,event->if(event==Lifecycle.Event.ON_STOP){stopVoice()}}
+        owner?.lifecycle?.addObserver(observer)
+        onDispose{owner?.lifecycle?.removeObserver(observer);localSpeech.stop()}
+    }
+    fun installDefault(){
+        confirmation=Confirm("Install Gemma 4 locally","Download the pinned official Gemma 4 E2B model (2.58 GB). Use Wi-Fi and at least 3 GB free storage. The model is checksum verified before installation; inference then runs on your phone, without an API key.","Download",vm::installDefault)
+    }
+    fun submitRequest(text:String){
+        if(vm.busy||text.isBlank())return
+        vm.prompt=text.take(12000);vm.consent=false;transcript=vm.prompt;actionStatus="";speechError=""
+        val command=PhoneCommand.parse(vm.prompt)
+        if(command!=null){
+            val capability=when(command.kind){
+                PhoneCommand.Kind.APP->Policy.Action.OPEN_APP
+                PhoneCommand.Kind.WEBSITE->Policy.Action.OPEN_HTTPS
+                PhoneCommand.Kind.TIMER->Policy.Action.SET_TIMER
+            }
+            if(Policy.decide(capability,true,true,vm.mode)!=Policy.Decision.APPROVE){speechError="Phone action not permitted.";return}
+            confirmation=Confirm("Review phone action",command.description(),"Open",{
+                actionStatus=PhoneActions.open(context,command)
+            });return
+        }
+        when(vm.mode){
+            Policy.Mode.LOCAL -> if(vm.localInstalled)vm.runTask()else installDefault()
+            else -> {
+                if(vm.mode==Policy.Mode.HYBRID&&vm.localInstalled){vm.runTask()}
+                else confirmation=Confirm("Allow cloud processing?","Send this request and any attached text to ${vm.provider.label}. This is not on-device inference.","Send",{
+                    vm.consent=true;vm.runTask()
+                })
+            }
+        }
+    }
+    fun startLocalVoice(){
+        if(vm.busy)return
+        tts.stop();speechError="";listening=true;transcript=""
+        localSpeech.start(language,{transcript=it},{text->listening=false;submitRequest(text)},{message->listening=false;speechError=message})
+    }
+    val microphone=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){granted->
+        if(granted)startLocalVoice()else speechError="Microphone permission was not granted. You can type instead."
+    }
     val voice=rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()){r->
         if(r.resultCode==Activity.RESULT_OK){
             val text=r.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
-            if(!text.isNullOrBlank()){vm.prompt=text;vm.consent=false}
+            if(!text.isNullOrBlank())submitRequest(text)
         }
     }
     val pickText=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){ uri->uri?.let(vm::attachFile)}
@@ -92,13 +155,13 @@ private fun YourDriveApp(vm:DriveViewModel=viewModel()){
     fun launchVoice(){
         val i=Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            .putExtra(RecognizerIntent.EXTRA_LANGUAGE,Locale.getDefault().toLanguageTag())
+            .putExtra(RecognizerIntent.EXTRA_LANGUAGE,language)
             .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE,true)
         runCatching{voice.launch(i)}.onFailure{speechError="No speech recognition provider is installed."}
     }
     fun speak(text:String){
         if(!ttsReady){speechError="Text-to-speech not ready.";return}
-        val offline=tts.voices?.firstOrNull{!it.isNetworkConnectionRequired&&it.locale.language==Locale.getDefault().language}
+        val offline=tts.voices?.firstOrNull{!it.isNetworkConnectionRequired&&it.locale.language==Locale.forLanguageTag(language).language}
         if(offline==null){speechError="No offline speech voice is installed for this language.";return}
         tts.voice=offline;tts.speak(text.take(3500),TextToSpeech.QUEUE_FLUSH,null,"yourdrive-response")
     }
@@ -106,10 +169,11 @@ private fun YourDriveApp(vm:DriveViewModel=viewModel()){
         if(!Policy.validHttpsUrl(url)){speechError="Enter a valid HTTPS link.";return}
         runCatching{context.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(url)))}.onFailure{speechError="No browser is available."}
     }
+    LaunchedEffect(vm.results){if(vm.results!=null && autoSpeak && page==Screen.HOME)speak(vm.results!!.answer.text)}
     Scaffold(containerColor=Midnight,
         bottomBar={
             NavigationBar(containerColor=Panel){
-                Screen.entries.forEach{s->NavigationBarItem(selected=page==s,onClick={page=s},
+                Screen.entries.forEach{s->NavigationBarItem(selected=page==s,onClick={if(page!=s){stopVoice();page=s}},
                     icon={Text(s.glyph,fontSize=21.sp,fontWeight=FontWeight.Bold)},label={Text(s.label,fontSize=11.sp)},
                     colors=NavigationBarItemDefaults.colors(indicatorColor=Color(0xFF25534E),selectedIconColor=Mint,selectedTextColor=Mint))}
             }
@@ -124,24 +188,72 @@ private fun YourDriveApp(vm:DriveViewModel=viewModel()){
                 Pill(vm.mode.name.lowercase().replaceFirstChar{it.uppercase()})
             }
             if(vm.busy){
-                LinearProgressIndicator(Modifier.fillMaxWidth(),color=Mint,trackColor=Panel)
+                val fraction=vm.downloadFraction
+                if(fraction!=null)LinearProgressIndicator(progress={fraction},modifier=Modifier.fillMaxWidth(),color=Mint,trackColor=Panel)
+                else LinearProgressIndicator(Modifier.fillMaxWidth(),color=Mint,trackColor=Panel)
+                if(vm.downloadLabel.isNotBlank())Text(vm.downloadLabel,color=Muted,fontSize=13.sp)
                 Row(verticalAlignment=Alignment.CenterVertically){Text(vm.status,Modifier.weight(1f),color=Mint);OutlinedButton(onClick=vm::stop){Text("Stop")}}
             }
             if(vm.info.isNotBlank()) Text(vm.info,color=Muted,fontSize=13.sp)
             if(speechError.isNotBlank())Text(speechError,color=MaterialTheme.colorScheme.error,fontSize=13.sp)
             when(page){
                 Screen.HOME->{
-                    Text("What can I do for you?",style=MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.SemiBold)
-                    FlowModes(TaskKind.entries.map{it.label},vm.kind.label,!vm.busy){v->vm.kind=TaskKind.entries.first{it.label==v}}
-                    OutlinedTextField(vm.prompt,{vm.prompt=it.take(12000);vm.consent=false},Modifier.fillMaxWidth(),label={Text("Describe a task")},minLines=4,enabled=!vm.busy)
-                    Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                        OutlinedButton(onClick={confirmation=Confirm("Voice input","Android's speech recognition provider may use the internet even if YourDrive is in local mode.","Continue",::launchVoice)},enabled=!vm.busy){Text("Voice")}
-                        OutlinedButton(onClick={pickText.launch(arrayOf("text/*","application/json"))},enabled=!vm.busy){Text("Text file")}
-                        OutlinedButton(onClick={pickImage.launch(arrayOf("image/*"))},enabled=!vm.busy){Text("Image")}
+                    Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(9.dp)){
+                        Text(if(listening)"Listening" else if(vm.busy)"Working" else "Ready to help",style=MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.SemiBold)
+                        Text(if(listening)"Speak your request" else if(vm.busy)vm.status else "Talk to YourDrive",color=Muted)
+                        VoiceOrbit(listening,vm.busy)
+                        Button(onClick={
+                            if(listening)stopVoice()
+                            else if(localSpeech.available()){
+                                if(ContextCompat.checkSelfPermission(context,Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED)startLocalVoice()
+                                else microphone.launch(Manifest.permission.RECORD_AUDIO)
+                            }else confirmation=Confirm("Android speech provider","On-device speech is unavailable. The external Android speech service may transmit audio to its provider. Use it only if you agree; typing remains local.","Use provider",::launchVoice)
+                        },enabled=!vm.busy,modifier=Modifier.fillMaxWidth(0.82f).height(56.dp)){
+                            Text(if(listening)"Stop listening" else "Start speaking",fontSize=18.sp,fontWeight=FontWeight.SemiBold)
+                        }
+                        Text(if(localSpeech.available())"On-device speech available" else "Local speech unavailable · type or opt in to Android voice",color=Muted,fontSize=12.sp)
+                        Row(horizontalArrangement=Arrangement.spacedBy(7.dp),verticalAlignment=Alignment.CenterVertically){
+                            OutlinedButton(onClick={
+                                stopVoice()
+                                confirmation=Confirm("Read one screen","Android will ask which screen or app to share. One frame is processed locally for text only; review before attaching.","Share screen",::launchCapture)
+                            },enabled=!vm.busy&&!preview.running){Text("See screen")}
+                            OutlinedButton(onClick={stopVoice();typed=!typed},enabled=!vm.busy){Text(if(typed)"Hide text" else "Type")}
+                            TextButton(onClick={
+                                stopVoice();vm.stop();confirmation=null
+                                if(preview.running)context.startService(Intent(context,ScreenCaptureService::class.java).setAction("STOP"))
+                            }){Text("Stop")}
+                        }
+                        if(transcript.isNotBlank())Text(transcript,color=Color.White,fontSize=16.sp)
+                        if(actionStatus.isNotBlank()) Text(actionStatus,color=Mint,fontSize=14.sp)
                     }
-                    OutlinedButton(onClick={
-                        confirmation=Confirm("Read one screen","Android will ask you to choose a screen or app. One frame is processed locally for text; review it before attaching. Avoid confidential screens.","Share screen",::launchCapture)
-                    },enabled=!vm.busy&&!preview.running,modifier=Modifier.fillMaxWidth()){Text("Read screen (one frame)")}
+                    if(vm.mode==Policy.Mode.LOCAL&&!vm.localInstalled)Section("Set up private AI"){
+                        Text(DefaultGemma.LABEL,color=Mint,fontWeight=FontWeight.SemiBold)
+                        Text("Install once. Model requests run offline; no account or API key needed.",fontSize=13.sp,color=Muted)
+                        Button(onClick=::installDefault,enabled=!vm.busy,modifier=Modifier.fillMaxWidth()){Text("Install local AI")}
+                    }else if(vm.mode==Policy.Mode.LOCAL)Text("Gemma 4 ready · local inference only",color=Mint,fontSize=12.sp)
+                    if(typed)Section("Your request"){
+                        FlowModes(TaskKind.entries.map{it.label},vm.kind.label,!vm.busy){v->vm.kind=TaskKind.entries.first{it.label==v}}
+                        OutlinedTextField(vm.prompt,{vm.prompt=it.take(12000);vm.consent=false},Modifier.fillMaxWidth(),label={Text("Describe a task")},minLines=2,enabled=!vm.busy)
+                        Button(onClick={submitRequest(vm.prompt)},enabled=!vm.busy&&vm.prompt.isNotBlank(),modifier=Modifier.fillMaxWidth()){Text("Run request")}
+                        Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                            OutlinedButton(onClick={pickText.launch(arrayOf("text/*","application/json"))},enabled=!vm.busy){Text("Text file")}
+                            OutlinedButton(onClick={pickImage.launch(arrayOf("image/*"))},enabled=!vm.busy){Text("Image")}
+                        }
+                        Text("Try “Open WhatsApp” or “Set timer for 5 minutes”. Phone actions require confirmation.",color=Muted,fontSize=12.sp)
+                    }
+                    Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                        var langMenu by remember{mutableStateOf(false)}
+                        Box{
+                            OutlinedButton(onClick={langMenu=true},enabled=!listening&&!vm.busy){Text(when(language){"hi-IN"->"Hindi";"gu-IN"->"Gujarati";else->"English"})}
+                            DropdownMenu(langMenu,{langMenu=false}){
+                                listOf("en-IN" to "English","hi-IN" to "Hindi","gu-IN" to "Gujarati").forEach{(code,name)->
+                                    DropdownMenuItem(text={Text(name)},onClick={language=code;langMenu=false})
+                                }
+                            }
+                        }
+                        Switch(checked=autoSpeak,onCheckedChange={autoSpeak=it;if(!it)tts.stop()})
+                        Text("Speak replies",fontSize=12.sp,color=Muted)
+                    }
                     if(preview.running){OutlinedButton(onClick={context.startService(Intent(context,ScreenCaptureService::class.java).setAction("STOP"))}){Text("Stop screen capture")}}
                     if(preview.error.isNotBlank())Text(preview.error,color=Muted)
                     if(preview.text.isNotBlank())Section("Screen text preview"){
@@ -156,13 +268,6 @@ private fun YourDriveApp(vm:DriveViewModel=viewModel()){
                         if(vm.attached.length>1500) Text("Preview shortened; up to 16,000 characters are attached.",color=Muted,fontSize=12.sp)
                         TextButton(onClick=vm::clearAttachment,enabled=!vm.busy){Text("Remove attachment")}
                     }
-                    if(vm.mode!=Policy.Mode.LOCAL){
-                        Row(verticalAlignment=Alignment.CenterVertically){
-                            Checkbox(vm.consent,{vm.consent=it},enabled=!vm.busy)
-                            Text("Allow this task's prompt and attached text to be sent to ${vm.provider.label}" + if(vm.mode==Policy.Mode.HYBRID)" if local inference fails." else ".",fontSize=13.sp)
-                        }
-                    }else Text("Local AI only. No cloud model fallback.",color=Mint,fontSize=12.sp)
-                    Button(onClick=vm::runTask,enabled=!vm.busy&&vm.prompt.isNotBlank()&&(vm.mode!=Policy.Mode.CLOUD||vm.consent),modifier=Modifier.fillMaxWidth()){Text(if(vm.kind==TaskKind.ASK)"Ask YourDrive" else "Run task")}
                     if(vm.timeline.isNotEmpty())Section("Task activity"){vm.timeline.forEach{Text("•  $it",fontSize=13.sp)}}
                     vm.results?.let{r->
                         Section("Result · ${r.answer.source}"){
@@ -178,7 +283,7 @@ private fun YourDriveApp(vm:DriveViewModel=viewModel()){
                     }
                     Section("Skills"){
                         listOf("Summarize selected content" to TaskKind.AGENT,"Prepare a document draft" to TaskKind.DRAFT,"Create a research checklist" to TaskKind.AGENT).forEach{(s,k)->
-                            OutlinedButton(onClick={vm.prompt=s;vm.kind=k;vm.consent=false},enabled=!vm.busy,modifier=Modifier.fillMaxWidth()){Text(s)}
+                            OutlinedButton(onClick={typed=true;vm.prompt=s;vm.kind=k;vm.consent=false},enabled=!vm.busy,modifier=Modifier.fillMaxWidth()){Text(s)}
                         }
                     }
                 }
@@ -187,8 +292,10 @@ private fun YourDriveApp(vm:DriveViewModel=viewModel()){
                     FlowModes(Policy.Mode.entries.map{it.name},vm.mode.name,!vm.busy){vm.selectMode(Policy.Mode.valueOf(it))}
                     Section("Gemma 4 · Local"){
                         Text(vm.gemma.deviceInfo(),fontSize=13.sp,color=Muted)
-                        Text(if(vm.localInstalled)"Verified artifact imported · ${vm.gemma.modelBytes/1_048_576} MB" else "No local model installed.")
-                        Text("Import a compatible .litertlm model from its official distribution. ARM64 CPU inference, text-first. Speed and compatibility depend on your device.",fontSize=12.sp,color=Muted)
+                        Text(if(vm.localInstalled)"Verified artifact installed · ${vm.gemma.modelBytes/1_048_576} MB" else "No local model installed.")
+                        Text("Default: ${DefaultGemma.LABEL}. ARM64 CPU inference, text-first. Speed and compatibility depend on your device.",fontSize=12.sp,color=Muted)
+                        Button(onClick=::installDefault,enabled=!vm.busy,modifier=Modifier.fillMaxWidth()){Text(if(vm.localInstalled)"Reinstall verified default" else "Install default Gemma 4")}
+                        Text("Advanced: import a compatible model from a trusted source.",fontSize=12.sp,color=Muted)
                         OutlinedTextField(hash,{hash=it.take(64)},Modifier.fillMaxWidth(),label={Text("Trusted model SHA-256")},singleLine=true,enabled=!vm.busy)
                         Button(onClick={pickModel.launch(arrayOf("*/*"))},enabled=!vm.busy&&hash.matches(Regex("[a-fA-F0-9]{64}")),modifier=Modifier.fillMaxWidth()){Text("Import model")}
                         OutlinedButton(onClick={openHttps("https://huggingface.co/litert-community")},enabled=!vm.busy){Text("Browse official model community")}
@@ -281,7 +388,7 @@ private fun YourDriveApp(vm:DriveViewModel=viewModel()){
                         Text("Remove saved credentials, drafts, imported model, and current task context. This does not delete files or history stored by external providers.",fontSize=13.sp)
                         OutlinedButton(onClick={confirmation=Confirm("Permanently clear local data?","Your saved credentials, private drafts and imported model will be removed.","Clear local data",vm::clearPrivateData)},enabled=!vm.busy){Text("Clear local data")}
                     }
-                    Text("YourDrive AI 0.1.0-alpha · Shreeji Tech Ventures",fontSize=12.sp,color=Muted)
+                    Text("YourDrive AI 0.2.0-alpha · Shreeji Tech Ventures",fontSize=12.sp,color=Muted)
                     Text("Development release. Device testing and distribution review pending.",fontSize=12.sp,color=Muted)
                 }
             }
@@ -290,6 +397,22 @@ private fun YourDriveApp(vm:DriveViewModel=viewModel()){
     confirmation?.let{c->AlertDialog(onDismissRequest={confirmation=null},title={Text(c.title)},text={Text(c.detail)},confirmButton={Button(onClick={confirmation=null;c.run()}){Text(c.label)}},dismissButton={TextButton(onClick={confirmation=null}){Text("Cancel")}})}
 }
 
+@Composable private fun VoiceOrbit(listening:Boolean,working:Boolean){
+    val tone=if(listening)Mint else if(working)Color(0xFF86B9FF) else Color(0xFF41E3BD)
+    Canvas(Modifier.size(178.dp)){
+        val c=center
+        drawCircle(tone.copy(alpha=0.09f),radius=size.minDimension*.48f)
+        drawCircle(tone.copy(alpha=0.35f),radius=size.minDimension*.45f,style=Stroke(width=2.dp.toPx()))
+        drawCircle(tone.copy(alpha=0.55f),radius=size.minDimension*.34f,style=Stroke(width=2.dp.toPx()))
+        drawCircle(tone.copy(alpha=0.12f),radius=size.minDimension*.29f)
+        val heights=listOf(.18f,.38f,.58f,.28f,.48f,.20f)
+        heights.forEachIndexed{index,h->
+            val x=c.x+(index-2.5f)*size.width*.065f
+            val half=size.height*h*.24f
+            drawLine(tone,Offset(x,c.y-half),Offset(x,c.y+half),strokeWidth=5.dp.toPx(),cap=androidx.compose.ui.graphics.StrokeCap.Round)
+        }
+    }
+}
 @Composable private fun Pill(text:String){Surface(color=Color(0xFF20423D),shape=MaterialTheme.shapes.large){Text(text,Modifier.padding(horizontal=10.dp,vertical=6.dp),fontSize=12.sp,color=Mint)}}
 @Composable private fun Section(title:String,content:@Composable ColumnScope.()->Unit){
     Card(colors=CardDefaults.cardColors(containerColor=Panel),modifier=Modifier.fillMaxWidth()){

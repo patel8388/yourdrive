@@ -5,7 +5,7 @@ import java.util.Objects;
 
 /** Pure JVM, fail-closed capability boundary. No model may grant permissions. */
 public final class Policy {
-    public enum Action { ANSWER, DRAFT, OPEN_HTTPS, MCP_LIST, MCP_CALL, EXECUTE_SHELL, DEVICE_CONTROL, PAYMENT, AUTHENTICATION, DELETE }
+    public enum Action { ANSWER, DRAFT, OPEN_HTTPS, OPEN_APP, SET_TIMER, MCP_LIST, MCP_CALL, EXECUTE_SHELL, DEVICE_CONTROL, PAYMENT, AUTHENTICATION, DELETE }
     public enum Decision { ALLOW, APPROVE, DENY }
     public enum Mode { LOCAL, CLOUD, HYBRID }
 
@@ -15,7 +15,7 @@ public final class Policy {
         if (!active || !inScope || action == null || mode == null) return Decision.DENY;
         return switch (action) {
             case ANSWER, DRAFT -> Decision.ALLOW;
-            case OPEN_HTTPS -> Decision.APPROVE;
+            case OPEN_HTTPS, OPEN_APP, SET_TIMER -> Decision.APPROVE;
             case MCP_LIST, MCP_CALL -> mode == Mode.LOCAL ? Decision.DENY : Decision.APPROVE;
             default -> Decision.DENY;
         };

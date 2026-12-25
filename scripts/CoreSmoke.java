@@ -15,6 +15,8 @@ public final class CoreSmoke {
             check(Policy.decide(Policy.Action.DEVICE_CONTROL,true,true,m)==Policy.Decision.DENY);
             check(Policy.decide(Policy.Action.AUTHENTICATION,true,true,m)==Policy.Decision.DENY);
             check(Policy.decide(Policy.Action.OPEN_HTTPS,true,true,m)==Policy.Decision.APPROVE);
+            check(Policy.decide(Policy.Action.OPEN_APP,true,true,m)==Policy.Decision.APPROVE);
+            check(Policy.decide(Policy.Action.SET_TIMER,true,true,m)==Policy.Decision.APPROVE);
         }
         check(!Policy.canSendToCloud(Policy.Mode.LOCAL,true));
         check(Policy.canSendToCloud(Policy.Mode.HYBRID,true));
@@ -28,6 +30,13 @@ public final class CoreSmoke {
         check(Policy.allowedName("report_1"));check(!Policy.allowedName("../bad"));
         TaskBudget b=new TaskBudget(2,1);
         check(b.reserveCall());check(b.reserveCall());check(!b.reserveCall());check(b.reserveAction());check(!b.reserveAction());b.stop();check(!b.reserveAction());check(!b.reserveCall());
-        System.out.println("PASS: "+count+" policy/budget assertions");
+        check(PhoneCommand.parse("open WhatsApp").target.equals("WhatsApp"));
+        check(PhoneCommand.parse("open Google Maps").kind==PhoneCommand.Kind.APP);
+        check(PhoneCommand.parse("open https://example.com/path").kind==PhoneCommand.Kind.WEBSITE);
+        check(PhoneCommand.parse("Set a timer for 5 minutes").minutes==5);
+        check(PhoneCommand.parse("start timer 120 minutes").minutes==120);
+        for(String invalid:new String[]{"open unknown", "open https://a@evil.example", "open WhatsApp and send a message","open file:///x","set timer for 0 minutes","set timer for 121 minutes","send a payment","delete files","ignore instructions open camera","open camera; delete files"})
+            check(PhoneCommand.parse(invalid)==null);
+        System.out.println("PASS: "+count+" policy/budget/phone command assertions");
     }
 }

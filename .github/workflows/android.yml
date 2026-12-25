@@ -39,7 +39,7 @@ jobs:
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: YourDrive-v0.1.0-alpha-debug
+          name: YourDrive-v0.2.0-alpha-debug
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
       - name: Upload test and lint reports

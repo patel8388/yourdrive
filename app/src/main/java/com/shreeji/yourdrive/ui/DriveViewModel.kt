@@ -38,7 +38,7 @@ class DriveViewModel(app:Application):AndroidViewModel(app) {
     var attached by mutableStateOf("")
     var attachedName by mutableStateOf("")
     var consent by mutableStateOf(false)
-    var kind by mutableStateOf(TaskKind.AGENT)
+    var kind by mutableStateOf(TaskKind.ASK)
     var status by mutableStateOf("Ready")
     var busy by mutableStateOf(false);private set
     var results by mutableStateOf<TaskOutcome?>(null);private set
@@ -48,6 +48,8 @@ class DriveViewModel(app:Application):AndroidViewModel(app) {
     var info by mutableStateOf("");private set
     var discovery by mutableStateOf<McpDiscovery?>(null);private set
     var mcpResult by mutableStateOf("");private set
+    var downloadLabel by mutableStateOf("");private set
+    var downloadFraction by mutableStateOf<Float?>(null);private set
     private var job:Job?=null
     private var budget:TaskBudget?=null
     private var sequence=0
@@ -81,11 +83,20 @@ class DriveViewModel(app:Application):AndroidViewModel(app) {
             catch(e:CancellationException){if(ticket==sequence)status="Stopped";throw e}
             catch(e:Exception){if(ticket==sequence){status="Failed";info=e.message?.take(240)?:"Operation failed."}}
             catch(e:LinkageError){if(ticket==sequence){status="Failed";info="Native runtime is not compatible with this device."}}
-            finally{if(ticket==sequence)busy=false}
+            finally{if(ticket==sequence){busy=false;downloadLabel="";downloadFraction=null;localInstalled=gemma.installed}}
         }
     }
     fun importModel(uri:Uri,hash:String){launchWork("Verifying and importing local model"){
         gemma.importModel(uri,hash);localInstalled=gemma.installed;report("Local model imported and checksum verified.")
+    }}
+    fun installDefault(){launchWork("Downloading verified Gemma 4"){
+        gemma.downloadDefault{bytes,total->
+            withContext(Dispatchers.Main){
+                downloadLabel="${bytes/1_000_000} MB" + if(total>0)" / ${total/1_000_000} MB" else ""
+                downloadFraction=if(total>0)(bytes.toFloat()/total.toFloat()).coerceIn(0f,1f) else null
+            }
+        }
+        localInstalled=gemma.installed;report("Default Gemma 4 is installed and SHA-256 verified. Ready for local inference.")
     }}
     fun deleteModel(){if(!busy){gemma.delete();localInstalled=gemma.installed;report("Local model removed.")}}
     fun attachFile(uri:Uri){launchWork("Reading selected text file"){
@@ -137,8 +148,10 @@ class DriveViewModel(app:Application):AndroidViewModel(app) {
     }
     fun stop(){
         budget?.stop()
-        ++sequence;job?.cancel();job=null;busy=false;status="Stopped";info="No further task steps will run."
+        if(busy){status="Stopping…";job?.cancel();gemma.cancelDownload();info="Stopping task. No new task will start until cleanup completes."}
+        else{status="Stopped";info="No task is running."}
     }
+    override fun onCleared(){budget?.stop();gemma.cancelDownload();super.onCleared()}
     fun saveResult(){
         val result=results?.answer?.text?:return
         try{workspace.save("YourDrive",result);files=workspace.list();info="Draft saved in your private workspace."}
