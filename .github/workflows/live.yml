@@ -30,7 +30,8 @@ jobs:
           python3 live/prepare.py
           export ANDROID_HOME="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
           echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37" "build-tools;37.0.0"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --list | grep -E "platforms;android-3[67]|build-tools;37" || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" "build-tools;37.0.0"
       - name: Run session and Android command protocol tests
         working-directory: live/build/phone
         run: node --test tests/*.test.mjs
@@ -86,7 +87,8 @@ jobs:
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
           mkdir -p "$ANDROID_AVD_HOME"
           sudo setfacl -m u:"$USER":rw /dev/kvm
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37" "build-tools;37.0.0" "platform-tools" "emulator" "system-images;android-34;default;x86_64"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --list | grep -E "platforms;android-3[67]|build-tools;37" || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" "build-tools;37.0.0" "platform-tools" "emulator" "system-images;android-34;default;x86_64"
           echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd -n yourdrive -k "system-images;android-34;default;x86_64" --force
           "$ANDROID_HOME/emulator/emulator" -list-avds | grep yourdrive
           nohup "$ANDROID_HOME/emulator/emulator" -avd yourdrive -no-window -no-boot-anim -noaudio -no-snapshot -gpu swiftshader_indirect >/tmp/yourdrive-emulator.log 2>&1 </dev/null &
