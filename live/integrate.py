@@ -24,7 +24,6 @@ def add_models(root: Path,dest: Path):
     replace(activity.parent/"device/ScreenCaptureService.kt","import com.shreeji.yourdrive.R","import inc.`fun`.joyride.R")
     replace(activity,"if(DeviceAgent.available)Screen.AGENT else Screen.HOME",
             'if((context as? Activity)?.intent?.getBooleanExtra("models",false)==true)Screen.MODELS else Screen.AGENT')
-    replace(activity,'if(vm.activateCloud())page=Screen.HOME','if(vm.activateCloud())page=Screen.AGENT')
     replace(activity,'"YourDrive Agent"','"Phone agent"')
     replace(activity,'Enable YourDrive Device Agent Controls','Enable YourDrive Agent Controls')
     replace(activity,'val targets=TaskRouting.targets(vm.prompt)','''if(inc.`fun`.joyride.skydive.SkydiveForeground.active!=null){

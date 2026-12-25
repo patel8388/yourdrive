@@ -139,9 +139,16 @@ class DriveViewModel(app:Application):AndroidViewModel(app) {
         val selected=settings()
         verifiedConnection=""
         launchWork("Testing ${selected.provider.label} · Key ${selected.slot}"){
-            val answer=cloud.complete(selected,"You are a connection verification assistant.","Reply with a short greeting.",1024)
-            verifiedConnection="Verified: ${answer.source} · Key ${selected.slot}"
-            report("$verifiedConnection. Cloud inference succeeded; select Cloud mode for requests.")
+            val answer=cloud.complete(selected,AgentProtocol.SYSTEM,PlannerCheck.prompt,1024)
+            verifiedConnection=PlannerCheck.result(answer.text,answer.source+" · Key "+selected.slot)
+            report(verifiedConnection)
+        }
+    }
+    fun testLocalActions(){
+        if(busy||!localInstalled)return
+        launchWork("Testing local action planning"){
+            val answer=gemma.complete(AgentProtocol.SYSTEM,PlannerCheck.prompt)
+            report(PlannerCheck.result(answer.text,answer.source))
         }
     }
     fun activateCloud():Boolean{

@@ -496,10 +496,10 @@ private fun YourDriveApp(vm:DriveViewModel=viewModel()){
                         }
                         Button(onClick={if(vm.saveCloud(key))key=""},enabled=!vm.busy&&(key.isNotBlank()||vm.hasKey()),modifier=Modifier.fillMaxWidth()){Text("Save key & settings")}
                         OutlinedButton(onClick={
-                            confirmation=Confirm("Test ${vm.provider.label}","Send only a small fixed greeting to this provider using saved Key ${vm.keySlot} and the selected model. It may consume quota or incur a small API charge. No screen, files or conversation are sent.","Test",vm::testCloud)
-                        },enabled=!vm.busy&&vm.hasKey()&&key.isBlank(),modifier=Modifier.fillMaxWidth()){Text("Test connection")}
-                        if(vm.verifiedConnection.isNotBlank())Text(vm.verifiedConnection,color=Mint,fontSize=13.sp)
-                        Button(onClick={if(vm.activateCloud())page=Screen.HOME},enabled=!vm.busy&&vm.hasKey()&&key.isBlank(),modifier=Modifier.fillMaxWidth()){Text("Use cloud AI")}
+                            confirmation=Confirm("Test ${vm.provider.label}","Send a fictional screen with three buttons to check action planning with this provider using saved Key ${vm.keySlot} and the selected model. It may consume quota or incur a small API charge. No real screen, files or conversation are sent.","Test",vm::testCloud)
+                        },enabled=!vm.busy&&vm.hasKey()&&key.isBlank(),modifier=Modifier.fillMaxWidth()){Text("Test connection & actions")}
+                        if(vm.verifiedConnection.isNotBlank())Text(vm.verifiedConnection,color=if(vm.verifiedConnection.contains("failed"))MaterialTheme.colorScheme.error else Mint,fontSize=13.sp)
+                        Button(onClick={if(vm.activateCloud())page=if(DeviceAgent.available)Screen.AGENT else Screen.HOME},enabled=!vm.busy&&vm.hasKey()&&key.isBlank(),modifier=Modifier.fillMaxWidth()){Text("Use cloud AI")}
                         TextButton(onClick={confirmation=Confirm("Remove selected key?","Other key slots and provider credentials stay saved.","Remove",vm::removeKey)},enabled=!vm.busy&&vm.keyStatus()!="Not saved"){Text("Remove selected key")}
                         Text("Keys are encrypted on this phone and never displayed after saving. Cloud use is confirmed per request. Key slots do not rotate automatically.",fontSize=12.sp,color=Muted)
                     }
@@ -516,7 +516,8 @@ private fun YourDriveApp(vm:DriveViewModel=viewModel()){
                             }
                         }
                         Text("Only one model is kept. Smaller models trade reasoning quality for storage and speed. Compatibility and RAM usage depend on the phone.",fontSize=12.sp,color=Muted)
-                        OutlinedButton(onClick={vm.selectMode(Policy.Mode.LOCAL);page=Screen.HOME},enabled=!vm.busy&&vm.localInstalled,modifier=Modifier.fillMaxWidth()){Text("Use local AI")}
+                        OutlinedButton(onClick={vm.selectMode(Policy.Mode.LOCAL);page=if(DeviceAgent.available)Screen.AGENT else Screen.HOME},enabled=!vm.busy&&vm.localInstalled,modifier=Modifier.fillMaxWidth()){Text("Use local AI")}
+                        if(vm.localInstalled)OutlinedButton(onClick=vm::testLocalActions,enabled=!vm.busy,modifier=Modifier.fillMaxWidth()){Text("Test local action planning")}
                         if(vm.localInstalled)TextButton(onClick={confirmation=Confirm("Remove local model?","The current model will be deleted. You can download or import it again.","Remove",vm::deleteModel)}){Text("Remove model")}
                         HorizontalDivider()
                         Text("Other Gemma and LiteRT models",fontWeight=FontWeight.SemiBold)

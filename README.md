@@ -8,7 +8,7 @@
 
 [Live Android setup and privacy](live/README.md) · [Live builds](https://github.com/patel8388/yourdrive/actions/workflows/live.yml) · [Full Joyride source](joyride)
 
-For continuous voice and cross-app screen control, use **YourDrive Live** on Android 13+ with an eligible Skydive account. This edition uses the Joyride engine and shares microphone audio and the screen with OpenAI during sessions. It installs separately. YourDrive Device Agent below continues to support local models and Gemini.
+For continuous voice and cross-app screen control, use **YourDrive Live** on Android 13+ with an eligible Skydive account. This edition uses the Joyride engine and shares microphone audio and the screen with OpenAI during sessions. The same APK offers **Run a phone task** with downloadable local models, Gemini or other API keys, independent of ChatGPT sign-in. Live voice and the task agent use different Android controls. The standalone Device Agent remains available separately.
 
 ## YourDrive Device Agent
 
