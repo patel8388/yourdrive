@@ -11,7 +11,7 @@ Download the device-agent debug APK from the successful Android CI workflow (not
 
 ## Quick checks
 
-- **Open WhatsApp** requests the launcher directly. No model or Accessibility access is needed.
+- **Open WhatsApp** requests the launcher directly. No model or Accessibility access is needed. Other installed apps can be opened by exact launcher name after review. YourDrive resolves these names locally. Only the listed packages are eligible for in-app automation.
 - **Search YouTube for Gujarati recipes**, **Find Ahmedabad on Google Maps** and **Search Chrome for weather** use a reviewed app-specific search link. The target app receives the query and may use the internet.
 - **Read the visible screen in Gmail** returns accessible text. Use Read result aloud in Agent for offline speech. A visible message can be truncated, and the last visible message may be old or written by you.
 - **Read the latest message from Asha on WhatsApp** looks for an exact visible contact and a matching conversation title. Replace Asha with the saved name. If search is unavailable, open the correct conversation first and rerun.

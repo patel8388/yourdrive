@@ -111,7 +111,23 @@ private fun YourDriveApp(vm:DriveViewModel=viewModel()){
         if(apps.size>1){speechError="This session can operate one app. Name just one app.";return}
         val chosen=apps.singleOrNull()?:chosenApp
         val pm=context.packageManager
-        if(chosen==null){speechError="Name the app in your command or select it below.";return}
+        if(chosen==null){
+            val name=TaskRouting.openName(task)
+            if(name!=null){
+                // Resolve exact launcher labels locally. No app list is passed to a model.
+                val launchers=Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+                val matches=pm.queryIntentActivities(launchers,0).filter{it.loadLabel(pm).toString().equals(name,true)}
+                val match=matches.singleOrNull()
+                if(match==null){speechError="No unique installed app named $name. Use the exact launcher name.";return}
+                val component=android.content.ComponentName(match.activityInfo.packageName,match.activityInfo.name)
+                confirmation=Confirm("Open $name?",match.activityInfo.packageName,"Open",{
+                    runCatching{context.startActivity(Intent.makeMainActivity(component))}.onSuccess{actionStatus="Launch requested for $name."}
+                        .onFailure{speechError="Android could not launch $name."}
+                })
+                return
+            }
+            speechError="Name the app in your command or select it below.";return
+        }
         val intent=pm.getLaunchIntentForPackage(chosen.pkg)
         if(intent==null){speechError="Could not find ${chosen.label} on this device.";return}
         if(TaskRouting.isLaunch(task,chosen)){
@@ -161,7 +177,7 @@ private fun YourDriveApp(vm:DriveViewModel=viewModel()){
         vm.prompt=text.trim().take(12000);vm.consent=false;transcript=vm.prompt;actionStatus="";speechError=""
         val targets=TaskRouting.targets(vm.prompt)
         val command=PhoneCommand.parse(vm.prompt)
-        if(DeviceAgent.available&&(targets.isNotEmpty()||page==Screen.AGENT&&command==null)){
+        if(DeviceAgent.available&&command?.kind!=PhoneCommand.Kind.WEBSITE&&(targets.isNotEmpty()||command==null&&(page==Screen.AGENT||TaskRouting.openName(vm.prompt)!=null))){
             startDeviceTask(vm.prompt)
             return
         }

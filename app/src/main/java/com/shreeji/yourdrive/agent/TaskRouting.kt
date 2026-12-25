@@ -32,11 +32,15 @@ object TaskRouting {
     }
     fun operation(task:String,target:AgentTarget):String{
         val app=apps.getValue(target.pkg).pattern
-        return task.trim().replace(Regex("(?i)^(?:please )?(?:(?:open|launch|start|in|on|using) )?(?:$app)\\s*[,.:]?\\s*(?:and |then )?"),"")
+        return task.trim().replace(Regex("(?i)^(send|draft) (?:a )?(?:$app) message to "),"\$1 to ")
+            .replace(Regex("(?i)^(send|draft) (?:a )?message (?:on|in) (?:$app) to "),"\$1 to ")
+            .replace(Regex("(?i)^read (?:the )?(latest|last) (?:$app) message from "),"read \$1 message from ")
+            .replace(Regex("(?i)^(?:please )?(?:(?:open|launch|start|in|on|using) )?(?:$app)\\s*[,.:]?\\s*(?:and |then )?"),"")
             .replace(Regex("(?i) (?:in|on|using) (?:$app)[.!?]?$"),"").trim()
     }
     fun search(task:String,target:AgentTarget):String?{
-        val body=operation(task,target)
+        val body=operation(task,target).replace(
+            Regex("(?i)^(?:please )?search (?:${apps.getValue(target.pkg).pattern}) for "),"search for ")
         return Regex("""(?i)^(?:search(?: for)?|find|look up) (.+)$""").matchEntire(body)?.groupValues?.get(1)?.trim()
             ?.takeIf{it.isNotBlank()&&it.length<=180&&!Regex("(?i) (?:and|then) ").containsMatchIn(it)}
     }

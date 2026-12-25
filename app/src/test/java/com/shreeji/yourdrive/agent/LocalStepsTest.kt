@@ -25,6 +25,8 @@ class LocalStepsTest {
         assertEquals("Gujarati recipes",TaskRouting.search("Search YouTube for Gujarati recipes",AgentTargets.all.first{it.label=="YouTube"}))
         assertEquals("Ahmedabad",TaskRouting.search("Find Ahmedabad on Google Maps",AgentTargets.all.first{it.label=="Google Maps"}))
         assertEquals(Routine(RoutineKind.CHAT_DRAFT,"Asha","Meeting at 3"),Routine.parse("WhatsApp draft to Asha: Meeting at 3",app))
+        assertEquals(Routine(RoutineKind.CHAT_SEND,"Het","Hello"),Routine.parse("Send a WhatsApp message to Het saying Hello",app))
+        assertEquals("Het",Routine.parse("Read the latest WhatsApp message from Het",app)?.query)
         assertNull(Routine.parse("Open WhatsApp and summarize visible texts",app))
     }
     @Test fun localSearchAndSendNeverCallModel()=runBlocking{
