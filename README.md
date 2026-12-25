@@ -6,12 +6,13 @@
 
 ## Status
 
-**0.2.0-alpha — Voice-first Android agent in development.** Source is present; the APK must pass the CI build and actual device validation before distribution. The app now opens to a foreground voice session with optional typed requests, local screen OCR, reviewed native app/timer/link handoffs, and a one-tap verified Gemma 4 install.
+**0.3.0-alpha — Voice-first Android agent in development.** Source is present; the APK must pass the CI build and actual device validation before distribution. The app now opens to a foreground voice session with optional typed requests, local screen OCR, reviewed native app/timer/link handoffs, and one-tap verified local model downloads from 143 MB, with Gemma 4 still available.
 
 The intended project is independent of OpenAI Skydive or other proprietary apps. No upstream source code has been imported into this repository at this phase.
 
 ## Project documentation
 
+- [Lightweight model catalog and API key setup](docs/LOCAL_MODELS_AND_KEYS.md)
 - [Voice-first session and default local model](docs/VOICE_LOCAL.md)
 - [Master product and implementation plan](docs/MASTER_PLAN.md)
 - [22-repository source and license audit](docs/UPSTREAM_AUDIT.md)

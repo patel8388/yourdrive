@@ -22,14 +22,23 @@ class Vault(context: Context) {
                 .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build())
         }.generateKey()
     }
-    fun put(name: String, value: String) {
-        if (value.isBlank()) { prefs.edit().remove(name).apply(); return }
+    @Synchronized fun put(name: String, value: String) {
+        if (value.isBlank()) { check(prefs.edit().remove(name).commit()) {"Cannot remove encrypted credential."}; return }
         val c = Cipher.getInstance("AES/GCM/NoPadding")
         c.init(Cipher.ENCRYPT_MODE, key())
         c.updateAAD(name.toByteArray(Charsets.UTF_8))
         val packed = Base64.encodeToString(c.iv, Base64.NO_WRAP) + ":" +
             Base64.encodeToString(c.doFinal(value.toByteArray(Charsets.UTF_8)), Base64.NO_WRAP)
-        prefs.edit().putString(name, packed).apply()
+        val previous=prefs.getString(name,null)
+        try {
+            check(prefs.edit().putString(name, packed).commit()) {"Cannot write encrypted credential."}
+            check(get(name)==value) {"Encrypted credential read-back failed."}
+        }catch(e:Exception){
+            val restore=prefs.edit()
+            if(previous==null)restore.remove(name) else restore.putString(name,previous)
+            restore.commit()
+            throw IllegalStateException("Credential could not be saved and verified.",e)
+        }
     }
     fun get(name: String): String? {
         val parts = prefs.getString(name, null)?.split(":") ?: return null
@@ -41,5 +50,6 @@ class Vault(context: Context) {
             c.doFinal(Base64.decode(parts[1], Base64.NO_WRAP)).toString(Charsets.UTF_8)
         }.getOrNull()
     }
-    fun clear() { prefs.edit().clear().apply() }
+    fun present(name:String)=prefs.contains(name)
+    fun clear() { check(prefs.edit().clear().commit()){"Could not clear encrypted credentials."} }
 }

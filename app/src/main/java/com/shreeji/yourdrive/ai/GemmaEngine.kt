@@ -19,16 +19,17 @@ import okhttp3.Request
 import okhttp3.Call
 import java.util.concurrent.TimeUnit
 
-/** Install the pinned official default or import a user-verified artifact. */
-object DefaultGemma {
-    const val URL="https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/95d108359598714b42933b5efff29987823e688b/gemma-4-E2B-it.litertlm"
-    const val SHA256="ab7838cdfc8f77e54d8ca45eadceb20452d9f01e4bfade03e5dce27911b27e42"
-    const val LABEL="Gemma 4 E2B · 2.58 GB"
-}
-
 class GemmaEngine(private val context: Context) {
     private val directory = File(context.filesDir,"models").apply { mkdirs() }
     private val model = File(directory,"gemma.litertlm")
+    private val preferences=context.getSharedPreferences("local_model",Context.MODE_PRIVATE)
+    private val profile:LocalModel? get(){
+        if(!installed)return null
+        val saved=preferences.getString("profile",null)
+        return LocalModel.entries.firstOrNull{it.name==saved && (it.expectedBytes==0L||it.expectedBytes==model.length())}
+    }
+    val activeLabel:String get()=if(!installed)"No local model" else profile?.label?:"Previously imported local model"
+    val activeProfile:LocalModel? get()=profile
     val installed: Boolean get() = model.isFile && model.length()>0
     val modelBytes: Long get() = if(installed) model.length() else 0
     fun deviceInfo(): String {
@@ -60,18 +61,19 @@ class GemmaEngine(private val context: Context) {
             val actual=digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
             require(actual.equals(expected,true) && bytes>0) { "Checksum mismatch; model was not installed." }
             require(temp.renameTo(model)) { "Model install failed." }
+            preferences.edit().remove("profile").commit()
         } finally { temp.delete() }
     }
     @Volatile private var transfer:Call?=null
     fun cancelDownload(){transfer?.cancel()}
-    suspend fun downloadDefault(progress:suspend (Long,Long)->Unit) = withContext(Dispatchers.IO){
+    suspend fun download(selected:LocalModel,progress:suspend (Long,Long)->Unit) = withContext(Dispatchers.IO){
         require(Build.SUPPORTED_ABIS.contains("arm64-v8a")){"ARM64 hardware required."}
-        require(directory.usableSpace>=3_000_000_000L){"At least 3 GB of free internal storage is needed."}
+        require(directory.usableSpace>=selected.minFreeBytes){"At least ${selected.minFreeBytes/1_000_000} MB free internal storage is needed."}
         val temporary=File.createTempFile("gemma-",".part",directory)
         val digest=MessageDigest.getInstance("SHA-256")
         val http=OkHttpClient.Builder().followSslRedirects(false).connectTimeout(30,TimeUnit.SECONDS)
             .readTimeout(45,TimeUnit.SECONDS).build()
-        val call=http.newCall(Request.Builder().url(DefaultGemma.URL).build())
+        val call=http.newCall(Request.Builder().url(selected.url).build())
         transfer=call
         try{
             ensureActive()
@@ -79,6 +81,7 @@ class GemmaEngine(private val context: Context) {
                 require(response.isSuccessful && response.request.url.isHttps){"Model download failed (HTTP ${response.code})."}
                 val body=response.body?:error("Model download is empty.")
                 val total=body.contentLength()
+                require(selected.expectedBytes==0L||total<0||total==selected.expectedBytes){"Unexpected model download size."}
                 require(total<=4_000_000_000L){"Unexpected model size."}
                 var bytes=0L
                 var last=0L
@@ -96,22 +99,25 @@ class GemmaEngine(private val context: Context) {
                         }
                     }
                 }
-                require(bytes>0 && (total<0||bytes==total)){"Incomplete model download."}
+                require(bytes>0 && (total<0||bytes==total) && (selected.expectedBytes==0L||bytes==selected.expectedBytes)){"Incomplete model download."}
                 val actual=digest.digest().joinToString(""){"%02x".format(it.toInt() and 0xff)}
-                require(actual==DefaultGemma.SHA256){"Downloaded model checksum mismatch; no model installed."}
+                require(actual==selected.sha256){"Downloaded model checksum mismatch; no model installed."}
                 ensureActive()
                 require(temporary.renameTo(model)){"Can’t install downloaded model."}
+                preferences.edit().putString("profile",selected.name).commit()
                 progress(bytes,bytes)
             }
         }finally{transfer=null;temporary.delete();http.dispatcher.cancelAll();http.connectionPool.evictAll()}
     }
-    fun delete() { model.delete() }
+    fun delete() { model.delete(); if(!model.exists())preferences.edit().remove("profile").apply() }
     suspend fun complete(instruction:String, prompt:String): Answer = withContext(Dispatchers.IO) {
-        require(installed) { "Install the default Gemma 4 model or import a compatible LiteRT-LM model first." }
+        require(installed) { "Install a local model or import a compatible LiteRT-LM model first." }
+        val selected=profile
+        require(prompt.length<=(selected?.maxPromptChars?:12000)){"This request is too long for the selected local profile. Shorten it or choose a larger model."}
         val memory=ActivityManager.MemoryInfo()
         (context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).getMemoryInfo(memory)
         require(!memory.lowMemory && memory.availMem>400L*1024*1024) { "Low memory; close other applications or select a smaller model." }
-        val config=EngineConfig(modelPath=model.absolutePath, backend=Backend.CPU(), cacheDir=context.cacheDir.absolutePath, maxNumTokens=4096)
+        val config=EngineConfig(modelPath=model.absolutePath, backend=Backend.CPU(), cacheDir=context.cacheDir.absolutePath, maxNumTokens=selected?.tokens?:4096)
         Engine(config).use { engine ->
             engine.initialize()
             val conversationConfig=ConversationConfig(systemInstruction=Contents.of(instruction),automaticToolCalling=false)
@@ -123,7 +129,7 @@ class GemmaEngine(private val context: Context) {
                     require(output.length<=50_000) { "Local response exceeds output limit." }
                 }
                 require(output.isNotBlank()) { "Local model returned no text." }
-                Answer(output.toString(),"Gemma 4 / LiteRT-LM (local)")
+                Answer(output.toString(),"$activeLabel / LiteRT-LM (local)")
             }
         }
     }

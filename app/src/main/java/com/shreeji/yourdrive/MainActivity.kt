@@ -41,7 +41,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.shreeji.yourdrive.ai.DefaultGemma
+import com.shreeji.yourdrive.ai.LocalModel
 import com.shreeji.yourdrive.device.LocalSpeech
 import com.shreeji.yourdrive.device.PhoneActions
 import com.shreeji.yourdrive.core.PhoneCommand
@@ -96,8 +96,8 @@ private fun YourDriveApp(vm:DriveViewModel=viewModel()){
         owner?.lifecycle?.addObserver(observer)
         onDispose{owner?.lifecycle?.removeObserver(observer);localSpeech.stop()}
     }
-    fun installDefault(){
-        confirmation=Confirm("Install Gemma 4 locally","Download the pinned official Gemma 4 E2B model (2.58 GB). Use Wi-Fi and at least 3 GB free storage. The model is checksum verified before installation; inference then runs on your phone, without an API key.","Download",vm::installDefault)
+    fun installProfile(profile:LocalModel){
+        confirmation=Confirm("Install ${profile.label} locally","Download ${profile.sizeLabel} over HTTPS; ${profile.minFreeBytes/1_000_000} MB free storage recommended for installation. The new model replaces the current one only after SHA-256 verification. Model inference then runs locally.","Download",{vm.installModel(profile)})
     }
     fun submitRequest(text:String){
         if(vm.busy||text.isBlank())return
@@ -115,9 +115,12 @@ private fun YourDriveApp(vm:DriveViewModel=viewModel()){
             });return
         }
         when(vm.mode){
-            Policy.Mode.LOCAL -> if(vm.localInstalled)vm.runTask()else installDefault()
+            Policy.Mode.LOCAL -> if(vm.localInstalled)vm.runTask()else{
+                speechError="Choose a lightweight or full local model, or set up a cloud key.";page=Screen.MODELS
+            }
             else -> {
                 if(vm.mode==Policy.Mode.HYBRID&&vm.localInstalled){vm.runTask()}
+                else if(!vm.hasKey()){speechError="Save an API key for the selected provider and key slot first.";page=Screen.MODELS}
                 else confirmation=Confirm("Allow cloud processing?","Send this request and any attached text to ${vm.provider.label}. This is not on-device inference.","Send",{
                     vm.consent=true;vm.runTask()
                 })
@@ -227,10 +230,20 @@ private fun YourDriveApp(vm:DriveViewModel=viewModel()){
                         if(actionStatus.isNotBlank()) Text(actionStatus,color=Mint,fontSize=14.sp)
                     }
                     if(vm.mode==Policy.Mode.LOCAL&&!vm.localInstalled)Section("Set up private AI"){
-                        Text(DefaultGemma.LABEL,color=Mint,fontWeight=FontWeight.SemiBold)
-                        Text("Install once. Model requests run offline; no account or API key needed.",fontSize=13.sp,color=Muted)
-                        Button(onClick=::installDefault,enabled=!vm.busy,modifier=Modifier.fillMaxWidth()){Text("Install local AI")}
-                    }else if(vm.mode==Policy.Mode.LOCAL)Text("Gemma 4 ready · local inference only",color=Mint,fontSize=12.sp)
+                        Text("Local models from 143 MB",color=Mint,fontWeight=FontWeight.SemiBold)
+                        Text("Choose the smallest model, balanced model, or Gemma 4. No API key is required after installation.",fontSize=13.sp,color=Muted)
+                        Button(onClick={page=Screen.MODELS},enabled=!vm.busy,modifier=Modifier.fillMaxWidth()){Text("Choose local AI")}
+                        OutlinedButton(onClick={page=Screen.MODELS},enabled=!vm.busy,modifier=Modifier.fillMaxWidth()){Text("Set up cloud API key")}
+                    }else if(vm.mode==Policy.Mode.LOCAL){
+                        Text("${vm.gemma.activeLabel} ready · local inference only",color=Mint,fontSize=12.sp)
+                        TextButton(onClick={page=Screen.MODELS},enabled=!vm.busy){Text("Change model or use cloud")}
+                    }else{
+                        Section("Cloud model"){
+                            Text("${vm.provider.label} · Key ${vm.keySlot}",color=Mint)
+                            Text(vm.keyStatus(),fontSize=12.sp,color=Muted)
+                            TextButton(onClick={page=Screen.MODELS},enabled=!vm.busy){Text("Manage API keys and models")}
+                        }
+                    }
                     if(typed)Section("Your request"){
                         FlowModes(TaskKind.entries.map{it.label},vm.kind.label,!vm.busy){v->vm.kind=TaskKind.entries.first{it.label==v}}
                         OutlinedTextField(vm.prompt,{vm.prompt=it.take(12000);vm.consent=false},Modifier.fillMaxWidth(),label={Text("Describe a task")},minLines=2,enabled=!vm.busy)
@@ -290,30 +303,75 @@ private fun YourDriveApp(vm:DriveViewModel=viewModel()){
                 Screen.MODELS->{
                     Text("AI models",style=MaterialTheme.typography.headlineMedium)
                     FlowModes(Policy.Mode.entries.map{it.name},vm.mode.name,!vm.busy){vm.selectMode(Policy.Mode.valueOf(it))}
-                    Section("Gemma 4 · Local"){
+                    Section("Cloud accounts & keys"){
+                        var expanded by remember{mutableStateOf(false)}
+                        var key by remember(vm.provider,vm.keySlot,vm.customEndpoint){mutableStateOf("")}
+                        var modelMenu by remember{mutableStateOf(false)}
+                        Box{
+                            OutlinedButton(onClick={expanded=true},enabled=!vm.busy,modifier=Modifier.fillMaxWidth()){Text(vm.provider.label)}
+                            DropdownMenu(expanded,{expanded=false}){
+                                Provider.entries.forEach{p->
+                                    DropdownMenuItem(text={Text(p.label)},onClick={vm.selectProvider(p);expanded=false})
+                                }
+                            }
+                        }
+                        if(vm.provider==Provider.CUSTOM)OutlinedTextField(vm.customEndpoint,vm::editEndpoint,Modifier.fillMaxWidth(),label={Text("HTTPS API base URL")},singleLine=true,enabled=!vm.busy)
+                        Text("Select a key slot (manual switching)",fontSize=12.sp,color=Muted)
+                        FlowModes(listOf("Key 1","Key 2","Key 3"),"Key ${vm.keySlot}",!vm.busy){vm.selectSlot(it.last().digitToInt())}
+                        Text(vm.keyStatus(),fontWeight=FontWeight.SemiBold,color=if(vm.hasKey())Mint else Muted)
+                        OutlinedTextField(key,{key=it.take(4096)},Modifier.fillMaxWidth(),
+                            label={Text(if(vm.hasKey())"Replace saved API key (optional)" else "Paste API key")},
+                            visualTransformation=PasswordVisualTransformation(),
+                            keyboardOptions=androidx.compose.foundation.text.KeyboardOptions(keyboardType=androidx.compose.ui.text.input.KeyboardType.Password),
+                            singleLine=true,enabled=!vm.busy)
+                        OutlinedTextField(vm.model,vm::editModel,Modifier.fillMaxWidth(),label={Text("Model identifier")},enabled=!vm.busy,singleLine=true)
+                        if(vm.provider==Provider.GEMINI){
+                            Text("Auto chooses an available stable Flash-Lite or Flash model. Or enter an exact model ID.",fontSize=12.sp,color=Muted)
+                            Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                                OutlinedButton(onClick={vm.editModel("auto")},enabled=!vm.busy){Text("Use Auto")}
+                                OutlinedButton(onClick={
+                                    confirmation=Confirm("Fetch Gemini models","Send only the saved API key to Google's model-list endpoint. No task or file content is sent.","Fetch",vm::refreshCloudModels)
+                                },enabled=!vm.busy&&vm.hasKey()){Text("Refresh models")}
+                            }
+                            if(vm.availableModels.isNotEmpty())Box{
+                                OutlinedButton(onClick={modelMenu=true},enabled=!vm.busy,modifier=Modifier.fillMaxWidth()){Text("Choose from ${vm.availableModels.size} models")}
+                                DropdownMenu(modelMenu,{modelMenu=false},modifier=Modifier.heightIn(max=300.dp)){
+                                    vm.availableModels.forEach{id->DropdownMenuItem(text={Text(id)},onClick={vm.editModel(id);modelMenu=false})}
+                                }
+                            }
+                            TextButton(onClick={openHttps("https://aistudio.google.com/apikeys")}){Text("Get a Gemini API key")}
+                        }
+                        Button(onClick={if(vm.saveCloud(key))key=""},enabled=!vm.busy&&(key.isNotBlank()||vm.hasKey()),modifier=Modifier.fillMaxWidth()){Text("Save key & settings")}
+                        OutlinedButton(onClick={
+                            confirmation=Confirm("Test ${vm.provider.label}","Send only a small fixed greeting to this provider using saved Key ${vm.keySlot} and the selected model. It may consume quota or incur a small API charge. No screen, files or conversation are sent.","Test",vm::testCloud)
+                        },enabled=!vm.busy&&vm.hasKey()&&key.isBlank(),modifier=Modifier.fillMaxWidth()){Text("Test connection")}
+                        if(vm.verifiedConnection.isNotBlank())Text(vm.verifiedConnection,color=Mint,fontSize=13.sp)
+                        Button(onClick={if(vm.activateCloud())page=Screen.HOME},enabled=!vm.busy&&vm.hasKey()&&key.isBlank(),modifier=Modifier.fillMaxWidth()){Text("Use cloud AI")}
+                        TextButton(onClick={confirmation=Confirm("Remove selected key?","Other key slots and provider credentials stay saved.","Remove",vm::removeKey)},enabled=!vm.busy&&vm.keyStatus()!="Not saved"){Text("Remove selected key")}
+                        Text("Keys are encrypted on this phone and never displayed after saving. Cloud use is confirmed per request. Key slots do not rotate automatically.",fontSize=12.sp,color=Muted)
+                    }
+                    Section("Local AI · offline"){
                         Text(vm.gemma.deviceInfo(),fontSize=13.sp,color=Muted)
-                        Text(if(vm.localInstalled)"Verified artifact installed · ${vm.gemma.modelBytes/1_048_576} MB" else "No local model installed.")
-                        Text("Default: ${DefaultGemma.LABEL}. ARM64 CPU inference, text-first. Speed and compatibility depend on your device.",fontSize=12.sp,color=Muted)
-                        Button(onClick=::installDefault,enabled=!vm.busy,modifier=Modifier.fillMaxWidth()){Text(if(vm.localInstalled)"Reinstall verified default" else "Install default Gemma 4")}
-                        Text("Advanced: import a compatible model from a trusted source.",fontSize=12.sp,color=Muted)
+                        Text(if(vm.localInstalled)"Installed: ${vm.gemma.activeLabel} · ${vm.gemma.modelBytes/1_000_000} MB" else "No local model installed.")
+                        LocalModel.entries.forEach{profile->
+                            Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(4.dp)){
+                                Text(profile.title,fontWeight=FontWeight.SemiBold,color=Mint)
+                                Text(profile.description,fontSize=12.sp,color=Muted)
+                                OutlinedButton(onClick={installProfile(profile)},enabled=!vm.busy,modifier=Modifier.fillMaxWidth()){
+                                    Text(if(vm.gemma.activeProfile==profile)"Reinstall" else "Install ${profile.label}")
+                                }
+                            }
+                        }
+                        Text("Only one model is kept. Smaller models trade reasoning quality for storage and speed. Compatibility and RAM usage depend on the phone.",fontSize=12.sp,color=Muted)
+                        OutlinedButton(onClick={vm.selectMode(Policy.Mode.LOCAL);page=Screen.HOME},enabled=!vm.busy&&vm.localInstalled,modifier=Modifier.fillMaxWidth()){Text("Use local AI")}
+                        if(vm.localInstalled)TextButton(onClick={confirmation=Confirm("Remove local model?","The current model will be deleted. You can download or import it again.","Remove",vm::deleteModel)}){Text("Remove model")}
+                        HorizontalDivider()
+                        Text("Other Gemma and LiteRT models",fontWeight=FontWeight.SemiBold)
+                        Text("Gemma 3 270M (~304 MB) and Gemma 3 1B (~584 MB) require accepting the official Hugging Face license. Download the .litertlm file there, then use verified import.",fontSize=12.sp,color=Muted)
+                        TextButton(onClick={openHttps("https://huggingface.co/litert-community/gemma-3-270m-it/tree/main")}){Text("Gemma 3 270M")}
+                        TextButton(onClick={openHttps("https://huggingface.co/litert-community/Gemma3-1B-IT/tree/main")}){Text("Gemma 3 1B")}
                         OutlinedTextField(hash,{hash=it.take(64)},Modifier.fillMaxWidth(),label={Text("Trusted model SHA-256")},singleLine=true,enabled=!vm.busy)
                         Button(onClick={pickModel.launch(arrayOf("*/*"))},enabled=!vm.busy&&hash.matches(Regex("[a-fA-F0-9]{64}")),modifier=Modifier.fillMaxWidth()){Text("Import model")}
-                        OutlinedButton(onClick={openHttps("https://huggingface.co/litert-community")},enabled=!vm.busy){Text("Browse official model community")}
-                        if(vm.localInstalled)TextButton(onClick={confirmation=Confirm("Remove local model?","The imported model will be deleted. You can re-import it later.","Remove",vm::deleteModel)}){Text("Remove model")}
-                    }
-                    Section("Cloud provider"){
-                        var expanded by remember{mutableStateOf(false)}
-                        var key by remember(vm.provider){mutableStateOf("")}
-                        Box{OutlinedButton(onClick={expanded=true},enabled=!vm.busy,modifier=Modifier.fillMaxWidth()){Text(vm.provider.label)}
-                            DropdownMenu(expanded,{expanded=false}){Provider.entries.forEach{p->DropdownMenuItem(text={Text(p.label)},onClick={vm.selectProvider(p);expanded=false})}}}
-                        OutlinedTextField(vm.model,{vm.model=it;vm.consent=false},Modifier.fillMaxWidth(),label={Text("Model identifier")},enabled=!vm.busy,singleLine=true)
-                        if(vm.provider==Provider.CUSTOM)OutlinedTextField(vm.customEndpoint,{vm.customEndpoint=it;vm.consent=false},Modifier.fillMaxWidth(),label={Text("HTTPS API base URL")},singleLine=true,enabled=!vm.busy)
-                        OutlinedTextField(key,{key=it},Modifier.fillMaxWidth(),label={Text(if(vm.hasKey())"New API key (optional)" else "API key")},visualTransformation=PasswordVisualTransformation(),singleLine=true,enabled=!vm.busy)
-                        Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                            Button(onClick={vm.saveCloud(key);key=""},enabled=!vm.busy){Text("Save")}
-                            TextButton(onClick=vm::removeKey,enabled=!vm.busy){Text("Remove key")}
-                        }
-                        Text("Credential is stored with Android Keystore encryption. Provider usage and fees follow your own API account. No hidden fallback.",fontSize=12.sp,color=Muted)
                     }
                 }
                 Screen.WORKSPACE->{
@@ -388,7 +446,7 @@ private fun YourDriveApp(vm:DriveViewModel=viewModel()){
                         Text("Remove saved credentials, drafts, imported model, and current task context. This does not delete files or history stored by external providers.",fontSize=13.sp)
                         OutlinedButton(onClick={confirmation=Confirm("Permanently clear local data?","Your saved credentials, private drafts and imported model will be removed.","Clear local data",vm::clearPrivateData)},enabled=!vm.busy){Text("Clear local data")}
                     }
-                    Text("YourDrive AI 0.2.0-alpha · Shreeji Tech Ventures",fontSize=12.sp,color=Muted)
+                    Text("YourDrive AI 0.3.0-alpha · Shreeji Tech Ventures",fontSize=12.sp,color=Muted)
                     Text("Development release. Device testing and distribution review pending.",fontSize=12.sp,color=Muted)
                 }
             }

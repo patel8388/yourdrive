@@ -27,13 +27,42 @@ class DriveViewModel(app:Application):AndroidViewModel(app) {
     private val vault=Vault(app)
     val gemma=GemmaEngine(app)
     val workspace=Workspace(app)
-    private val router=Router(gemma,CloudClient(vault))
+    private val cloud=CloudClient(vault)
+    private val router=Router(gemma,cloud)
     private val runner=TaskRunner(router)
     private val mcp=McpClient(vault)
     var mode by mutableStateOf(runCatching{Policy.Mode.valueOf(prefs.getString("mode","LOCAL")!!)}.getOrDefault(Policy.Mode.LOCAL)); private set
     var provider by mutableStateOf(runCatching{Provider.valueOf(prefs.getString("provider","GEMINI")!!)}.getOrDefault(Provider.GEMINI));private set
-    var model by mutableStateOf(prefs.getString("model",provider.defaultModel)?:provider.defaultModel)
-    var customEndpoint by mutableStateOf(prefs.getString("endpoint","")?:"")
+    private val legacyProvider=prefs.getString("provider","GEMINI")
+    private val legacyModel=prefs.getString("model",null)
+    private fun savedModel(p:Provider):String{
+        val legacy=if(legacyProvider==p.name)legacyModel else null
+        val value=prefs.getString("model:${p.name}",legacy?:p.defaultModel)?:p.defaultModel
+        return if(p==Provider.GEMINI&&value.removePrefix("models/")=="gemini-2.5-flash")"auto" else value
+    }
+    var model by mutableStateOf(savedModel(provider));private set
+    var keySlot by mutableStateOf(prefs.getInt("slot:${provider.name}",1).coerceIn(1,3));private set
+    var customEndpoint by mutableStateOf(prefs.getString("endpoint","")?:"");private set
+    var credentialRevision by mutableStateOf(0);private set
+    var availableModels by mutableStateOf<List<String>>(emptyList());private set
+    var verifiedConnection by mutableStateOf("");private set
+    private fun settings()=CloudSettings(provider,model,customEndpoint,keySlot)
+    fun keyStatus(slot:Int=keySlot,p:Provider=provider):String{
+        // Reading this state invalidates labels immediately on save and remove.
+        @Suppress("UNUSED_VARIABLE") val revision=credentialRevision
+        return runCatching{
+            val name=CloudSettings(p,model,customEndpoint,slot).credentialName()
+            when{vault.get(name)!=null->"Saved (encrypted)";vault.present(name)->"Unreadable — re-enter key";else->"Not saved"}
+        }.getOrDefault("Enter valid HTTPS endpoint")
+    }
+    fun hasKey()=keyStatus()=="Saved (encrypted)"
+    fun editModel(value:String){if(!busy){model=value.take(160);consent=false;verifiedConnection=""}}
+    fun editEndpoint(value:String){if(!busy){customEndpoint=value.take(2048);consent=false;availableModels=emptyList();verifiedConnection="";credentialRevision++}}
+    fun selectSlot(value:Int){
+        if(busy||value !in 1..3)return
+        keySlot=value;consent=false;availableModels=emptyList();verifiedConnection=""
+        prefs.edit().putInt("slot:${provider.name}",value).apply();credentialRevision++
+    }
     var prompt by mutableStateOf("")
     var attached by mutableStateOf("")
     var attachedName by mutableStateOf("")
@@ -53,6 +82,10 @@ class DriveViewModel(app:Application):AndroidViewModel(app) {
     private var job:Job?=null
     private var budget:TaskBudget?=null
     private var sequence=0
+    init{
+        if(legacyModel!=null&&!prefs.contains("model:${provider.name}"))
+            prefs.edit().putString("model:${provider.name}",model).apply()
+    }
     fun selectMode(value:Policy.Mode){
         if(busy)return
         mode=value;consent=false;discovery=null;mcpResult=""
@@ -60,19 +93,66 @@ class DriveViewModel(app:Application):AndroidViewModel(app) {
     }
     fun selectProvider(value:Provider){
         if(busy)return
-        provider=value;model=value.defaultModel;consent=false
-        prefs.edit().putString("provider",value.name).putString("model",model).apply()
+        provider=value;model=savedModel(value);keySlot=prefs.getInt("slot:${value.name}",1).coerceIn(1,3)
+        consent=false;availableModels=emptyList();verifiedConnection="";credentialRevision++
+        prefs.edit().putString("provider",value.name).apply()
     }
-    fun saveCloud(key:String){
+    fun saveCloud(key:String):Boolean{
+        if(busy)return false
+        return try{
+            val selected=settings()
+            val name=selected.credentialName()
+            val cleaned=key.trim()
+            require(cleaned.isEmpty()||(cleaned.length<=4096&&cleaned.all{it.code in 33..126})){"API key must not contain spaces, line breaks or control characters."}
+            check(prefs.edit().putString("provider",provider.name).putString("model:${provider.name}",model.trim())
+                .putString("model",model.trim()).putInt("slot:${provider.name}",keySlot)
+                .putString("endpoint",customEndpoint.trim()).commit()){"Cannot save provider settings."}
+            if(cleaned.isNotBlank())vault.put(name,cleaned)
+            check(vault.get(name)!=null){"Enter an API key first."}
+            consent=false;credentialRevision++;verifiedConnection="";availableModels=emptyList()
+            info="${provider.label} · Key $keySlot saved and encrypted. Run Test connection; use Cloud mode to use it."
+            true
+        }catch(e:Exception){
+            credentialRevision++;info="Save unsuccessful. Key field kept for retry. Check the key format, endpoint and device secure storage."
+            false
+        }
+    }
+    fun removeKey(){
         if(busy)return
         try{
-            if(key.isNotBlank())vault.put(provider.name,key.trim())
-            prefs.edit().putString("provider",provider.name).putString("model",model.trim()).putString("endpoint",customEndpoint.trim()).apply()
-            consent=false;info="Model settings saved. API keys are encrypted."
-        }catch(e:Exception){info="Unable to save credential securely."}
+            vault.put(settings().credentialName(),"");credentialRevision++;consent=false;verifiedConnection="";availableModels=emptyList()
+            info="Selected API key removed."
+        }catch(e:Exception){info="Could not remove selected credential."}
     }
-    fun removeKey(){if(!busy){vault.put(provider.name,"");consent=false;info="Credential removed."}}
-    fun hasKey()=vault.get(provider.name)!=null
+    fun refreshCloudModels(){
+        if(busy||provider!=Provider.GEMINI||!hasKey())return
+        val selected=settings()
+        launchWork("Fetching Gemini models"){
+            availableModels=cloud.listGemini(selected)
+            report("Found ${availableModels.size} generateContent models. Select one or keep Auto. Listing alone does not verify inference.")
+        }
+    }
+    fun testCloud(){
+        if(busy||!hasKey())return
+        val selected=settings()
+        verifiedConnection=""
+        launchWork("Testing ${selected.provider.label} · Key ${selected.slot}"){
+            val answer=cloud.complete(selected,"You are a connection verification assistant.","Reply with a short greeting.",1024)
+            verifiedConnection="Verified: ${answer.source} · Key ${selected.slot}"
+            report("$verifiedConnection. Cloud inference succeeded; select Cloud mode for requests.")
+        }
+    }
+    fun activateCloud():Boolean{
+        if(busy||!hasKey())return false
+        return try{
+            val id=settings().normalizedModel()
+            check(prefs.edit().putString("model:${provider.name}",id).putString("endpoint",customEndpoint.trim())
+                .putInt("slot:${provider.name}",keySlot).commit()){"Cannot save model settings."}
+            model=id;selectMode(Policy.Mode.CLOUD)
+            info="Cloud active: ${provider.label} · Key $keySlot. Confirm each request before sharing."
+            true
+        }catch(e:Exception){info="Choose a valid model ID or Auto and save settings.";false}
+    }
     private fun report(message:String){info=message}
     private fun launchWork(label:String, work:suspend ()->Unit){
         if(busy)return
@@ -89,14 +169,14 @@ class DriveViewModel(app:Application):AndroidViewModel(app) {
     fun importModel(uri:Uri,hash:String){launchWork("Verifying and importing local model"){
         gemma.importModel(uri,hash);localInstalled=gemma.installed;report("Local model imported and checksum verified.")
     }}
-    fun installDefault(){launchWork("Downloading verified Gemma 4"){
-        gemma.downloadDefault{bytes,total->
+    fun installModel(selected:LocalModel){launchWork("Downloading ${selected.label}"){
+        gemma.download(selected){bytes,total->
             withContext(Dispatchers.Main){
                 downloadLabel="${bytes/1_000_000} MB" + if(total>0)" / ${total/1_000_000} MB" else ""
                 downloadFraction=if(total>0)(bytes.toFloat()/total.toFloat()).coerceIn(0f,1f) else null
             }
         }
-        localInstalled=gemma.installed;report("Default Gemma 4 is installed and SHA-256 verified. Ready for local inference.")
+        localInstalled=gemma.installed;report("${selected.label} installed and SHA-256 verified. Ready for local inference.")
     }}
     fun deleteModel(){if(!busy){gemma.delete();localInstalled=gemma.installed;report("Local model removed.")}}
     fun attachFile(uri:Uri){launchWork("Reading selected text file"){
@@ -136,7 +216,7 @@ class DriveViewModel(app:Application):AndroidViewModel(app) {
     fun runTask(){
         if(busy||prompt.isBlank())return
         val task=prompt.trim();val context=attached
-        val permitted=consent;val selected=mode;val selectedKind=kind;val settings=CloudSettings(provider,model,customEndpoint)
+        val permitted=consent;val selected=mode;val selectedKind=kind;val settings=settings()
         consent=false;results=null;timeline=emptyList()
         val b=TaskBudget(6,2);budget=b
         launchWork("Starting task"){
@@ -165,7 +245,9 @@ class DriveViewModel(app:Application):AndroidViewModel(app) {
     }
     fun clearPrivateData(){
         if(busy)return
-        vault.clear();workspace.deleteAll();gemma.delete();files=workspace.list();localInstalled=false
+        try{vault.clear()}catch(e:Exception){info="Unable to remove encrypted credentials; no other data was cleared.";return}
+        credentialRevision++;verifiedConnection="";availableModels=emptyList()
+        workspace.deleteAll();gemma.delete();files=workspace.list();localInstalled=false
         clearAttachment();prompt="";results=null;timeline=emptyList();discovery=null;mcpResult="";info="Local credentials, model and drafts cleared."
     }
     fun connectMcp(endpoint:String,token:String){
