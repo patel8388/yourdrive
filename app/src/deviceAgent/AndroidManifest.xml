@@ -7,6 +7,9 @@
         <package android:name="com.google.android.calculator"/>
     </queries>
     <application>
+        <!-- Explicit declaration for this flavor's merged manifest and lint. -->
+        <service android:name=".device.ScreenCaptureService" android:exported="false"
+            android:foregroundServiceType="mediaProjection"/>
         <service android:name=".agent.PhoneAgentService" android:label="@string/agent_service_name"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE" android:exported="true">
             <intent-filter><action android:name="android.accessibilityservice.AccessibilityService"/></intent-filter>

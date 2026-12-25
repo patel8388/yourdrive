@@ -7,6 +7,7 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
 import android.content.Context
+import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
@@ -56,9 +57,9 @@ class ScreenCaptureService:Service(){
             .setContentText("Local text recognition only. Tap Stop to cancel.")
             .setSmallIcon(R.drawable.ic_yourdrive).setOngoing(true)
             .addAction(Notification.Action.Builder(null,"Stop",stop).build()).build()
-        startForeground(105,note)
-        ScreenPreview.update(CaptureState(running=true))
         try{
+            startForeground(105,note,ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
+            ScreenPreview.update(CaptureState(running=true))
             val data=if(Build.VERSION.SDK_INT>=33) intent?.getParcelableExtra("permission",Intent::class.java)
                 else @Suppress("DEPRECATION") (intent?.getParcelableExtra<Intent>("permission"))
             require(data!=null) { "Screen sharing permission missing." }
