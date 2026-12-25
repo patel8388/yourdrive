@@ -32,6 +32,12 @@ def add_models(root: Path,dest: Path):
         val targets=TaskRouting.targets(vm.prompt)''')
     replace(activity.parent/"agent/PhoneAgentService.kt","if(job?.isActive==true", "if(inc.`fun`.joyride.skydive.SkydiveForeground.active!=null)return false\n        if(job?.isActive==true")
     live=main/"java/inc/fun/joyride/MainActivity.kt"
+    # The model UI adds AppCompat. Scope its theme to the two animated buttons.
+    setup=live.parent/"art/SetupViews.kt"
+    for owner in ("this","context"):
+        replace(setup, f"object : Button({owner})",
+                "object : androidx.appcompat.widget.AppCompatButton("
+                f"android.view.ContextThemeWrapper({owner}, androidx.appcompat.R.style.Theme_AppCompat_NoActionBar))")
     replace(live,"private fun startVoice() {",'''private fun startVoice() {
         if (com.shreeji.yourdrive.agent.AgentBridge.state.value.running) {
             Toast.makeText(this, "Stop the running phone task before starting Live", Toast.LENGTH_LONG).show()
@@ -86,6 +92,7 @@ def add_models(root: Path,dest: Path):
     replace(gradle,'plugins { id("com.android.application") }','plugins { id("com.android.application"); id("org.jetbrains.kotlin.plugin.compose") }')
     replace(gradle,"    compileSdk = 37","    compileSdk = 37\n    buildFeatures { compose = true }\n    packaging.resources.excludes += \"/META-INF/{AL2.0,LGPL2.1}\"")
     deps=(root/"app/build.gradle.kts").read_text().split("dependencies {",1)[1].splitlines()
+    deps.append('    implementation("androidx.appcompat:appcompat:1.7.1")')
     deps=[line for line in deps if line.strip().startswith(("implementation(","testImplementation(","androidTestImplementation(")) and
           not any(m in line for m in ["junit:junit","org.json:json","kotlinx-coroutines-android","androidx.test:runner","androidx.test.ext:junit"])]
     replace(gradle,"dependencies {\n","dependencies {\n"+"\n".join(deps)+"\n")
